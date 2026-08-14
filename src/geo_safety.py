@@ -175,10 +175,34 @@ def _point_in_polygon(lat, lon, poly):
 
 
 def zones_hit(points):
-    """points([[lat,lon],...]) のいずれかが掛かる注意ゾーンの "種別:名称" 一覧。"""
+    """ルート多角形が接触・横断・包含する注意ゾーンの一覧。"""
+    def orient(a, b, c):
+        return (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1])
+
+    def on_segment(a, b, p):
+        return (min(a[0], b[0]) - 1e-12 <= p[0] <= max(a[0], b[0]) + 1e-12 and
+                min(a[1], b[1]) - 1e-12 <= p[1] <= max(a[1], b[1]) + 1e-12)
+
+    def intersects(a, b, c, d):
+        o1, o2, o3, o4 = orient(a, b, c), orient(a, b, d), orient(c, d, a), orient(c, d, b)
+        if ((o1 > 0) != (o2 > 0)) and ((o3 > 0) != (o4 > 0)):
+            return True
+        return ((abs(o1) < 1e-12 and on_segment(a, b, c)) or
+                (abs(o2) < 1e-12 and on_segment(a, b, d)) or
+                (abs(o3) < 1e-12 and on_segment(c, d, a)) or
+                (abs(o4) < 1e-12 and on_segment(c, d, b)))
+
     hit = []
     for name, kind, poly in CAUTION_ZONES:
-        if any(_point_in_polygon(p[0], p[1], poly) for p in points):
+        point_hit = any(_point_in_polygon(p[0], p[1], poly) for p in points)
+        zone_inside_route = (len(points) >= 3 and
+                             any(_point_in_polygon(p[0], p[1], points) for p in poly))
+        edge_hit = False
+        if len(points) >= 2:
+            route_edges = [(points[i], points[(i + 1) % len(points)]) for i in range(len(points))]
+            zone_edges = [(poly[i], poly[(i + 1) % len(poly)]) for i in range(len(poly))]
+            edge_hit = any(intersects(a, b, c, d) for a, b in route_edges for c, d in zone_edges)
+        if point_hit or zone_inside_route or edge_hit:
             label = "%s:%s" % (kind, name)
             if label not in hit:
                 hit.append(label)
@@ -397,7 +421,17 @@ def weather_now(lat, lon, timeout=6):
            % (lat, lon))
     req = _req.Request(url, headers={"User-Agent": "drone-app-flight-challenge/1.0"})
     with _req.urlopen(req, timeout=timeout) as resp:
-        cur = _json.loads(resp.read().decode("utf-8")).get("current", {})
-    return {"wind": float(cur.get("wind_speed_10m") or 0.0),
-            "gust": float(cur.get("wind_gusts_10m") or 0.0),
-            "rain": float(cur.get("precipitation") or 0.0)}
+        obj = _json.loads(resp.read().decode("utf-8"))
+    cur = obj.get("current")
+    required = ("time", "wind_speed_10m", "wind_gusts_10m", "precipitation")
+    if not isinstance(cur, dict) or any(k not in cur for k in required):
+        raise ValueError("weather response is missing required current fields")
+    try:
+        values = {"wind": float(cur["wind_speed_10m"]),
+                  "gust": float(cur["wind_gusts_10m"]),
+                  "rain": float(cur["precipitation"])}
+    except (TypeError, ValueError):
+        raise ValueError("weather response contains invalid numeric fields")
+    if not isinstance(cur["time"], str) or not cur["time"] or not all(math.isfinite(v) for v in values.values()):
+        raise ValueError("weather response contains invalid observation data")
+    return values
