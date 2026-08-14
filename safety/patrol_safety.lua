@@ -6,8 +6,8 @@
   L2 飛行中の常時監視  : 姿勢・電池・巡回範囲を監視し、危険なら自動で RTL(帰還)へフライトモードを切替
 
 設計根拠は docs/safety-design.md。ここは「親切版(自作条件)」の監視で、
-ArduPilot 標準のフェンス/バッテリ/GCS/EKF フェイルセーフ(設定=Step1)の上に重ねる。
-標準FSが拾わない/より早く優しく止めたい条件をカバーする。
+ArduPilot 標準のフェンス/バッテリ/GCS/EKF フェイルセーフ(設定=Step1)と一部重複する。
+独自の主な価値は姿勢異常を早期検出してRTLを要求する補助監視にある。
 
 使い方(SITL):
   1) 機体パラメータ  SCR_ENABLE = 1
@@ -34,11 +34,14 @@ local ATT_LIMIT_DEG    = 45     -- ロール/ピッチがこれを超えたら R
 local DIST_FRAC        = 0.9    -- ホームから FENCE_RADIUS*この割合 を超えたら RTL(標準フェンスより一歩手前で優しく)
 local LOOP_MS          = 1000   -- 監視周期(ms)
 local STARTUP_MS       = 15000  -- 起動直後は AP 初期化待ち(スパム防止)
+local ARM_BATT_UNKNOWN_FAIL = true   -- 将来パラメータ化: 離陸前の残量不明は拒否
+local FLY_BATT_UNKNOWN_WARN = true   -- 将来パラメータ化: 飛行中は1回警告、RTLしない
 
 -- 実行時に一度だけ確保する
 local auth_id = arming:get_aux_auth_id()
 local FENCE_RADIUS = Parameter("FENCE_RADIUS")  -- Copter は常に存在
 local intervened = false        -- 今回の飛行で既に自動介入したか(RTLを毎秒撃たない)
+local batt_unknown_warned = false
 
 -- ---- 危険時: RTL へ切替 ----
 -- 注: GCS へ送る文字列は短い ASCII に統一する。
@@ -62,7 +65,10 @@ local function pre_arm_report()
 
   -- 電池残量(取得できた時だけ判定。容量未設定なら標準チェックに委ねる)
   local pct = battery:capacity_remaining_pct(0)
-  if pct and pct < ARM_MIN_BATT_PCT then
+  if not pct and ARM_BATT_UNKNOWN_FAIL then
+    ok = false
+    reasons[#reasons+1] = "batt unknown"
+  elseif pct and pct < ARM_MIN_BATT_PCT then
     ok = false
     reasons[#reasons+1] = string.format("batt %d%%<%d%%", pct, ARM_MIN_BATT_PCT)
   end
@@ -100,7 +106,10 @@ local function in_flight_monitor()
 
   -- 電池(親切版: 標準の電圧FSより早めに帰す)
   local pct = battery:capacity_remaining_pct(0)
-  if pct and pct < FLY_LOW_BATT_PCT then
+  if not pct and FLY_BATT_UNKNOWN_WARN and not batt_unknown_warned then
+    gcs:send_text(MAV_SEVERITY.WARNING, "PatrolSafety: batt unknown")
+    batt_unknown_warned = true
+  elseif pct and pct < FLY_LOW_BATT_PCT then
     trigger_rtl(string.format("battery low %d%%", pct))
     return
   end
@@ -124,6 +133,7 @@ end
 local function update()
   if not arming:is_armed() then
     intervened = false          -- 着地・ディスアームで次の飛行に備えてリセット
+    batt_unknown_warned = false
     pre_arm_report()
   else
     in_flight_monitor()
