@@ -23,6 +23,7 @@ import socket
 import subprocess
 import sys
 import time
+import argparse
 
 # 同じ src/ 内の自作モジュールを使う（このスクリプトのある場所が import パスに入る）
 from geocode import geocode
@@ -38,20 +39,18 @@ PATROL_SIZE_M = 40.0   # 中心から辺までの距離(m)
 PATROL_ALT_M = 15.0    # 巡回高度(m)
 
 
-def wait_for_port(host, port, timeout=90):
-    """SITL が接続を受け付ける(ポートが開く)まで待つ。"""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            with socket.create_connection((host, port), timeout=2):
-                return True
-        except OSError:
-            time.sleep(1)
-    return False
+def _port_is_open(host, port):
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
 
 
 def launch_sitl(lat, lon):
     """指定座標をホームに ArduCopter SITL を起動し、プロセスを返す。"""
+    if _port_is_open(SIM_HOST, SIM_PORT):
+        raise RuntimeError("SITLポート%dは既に使用中です" % SIM_PORT)
     cmd = [sys.executable, SIM_VEHICLE, "-v", "ArduCopter", "--no-mavproxy",
            "--custom-location=%f,%f,0,0" % (lat, lon), "-w"]
     return subprocess.Popen(
@@ -61,20 +60,45 @@ def launch_sitl(lat, lon):
     )
 
 
-def stop_sitl(proc):
+def wait_for_owned_sitl(proc, host=SIM_HOST, port=SIM_PORT, timeout=90):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            return False
+        if _port_is_open(host, port):
+            return proc.poll() is None
+        time.sleep(1)
+    return False
+
+
+def stop_sitl(proc, force_cleanup=False):
     """SITL とその子プロセス(arducopter 等)をまとめて停止する。"""
-    try:
-        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-    except Exception:
-        pass
-    # 取りこぼし対策（xterm 経由で起動される arducopter 等）
-    for pat in ("build/sitl/bin/arducopter", "sim_vehicle.py"):
-        subprocess.run(["pkill", "-9", "-f", pat],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if proc.poll() is None:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                print("警告: SITLを強制終了しましたが、終了確認がタイムアウトしました。",
+                      file=sys.stderr)
+        except ProcessLookupError:
+            proc.wait(timeout=1)
+    if force_cleanup:
+        for pat in ("build/sitl/bin/arducopter", "sim_vehicle.py"):
+            subprocess.run(["pkill", "-9", "-f", pat],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def main():
-    address = " ".join(sys.argv[1:]).strip()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("address", nargs="*")
+    parser.add_argument("--force-cleanup", action="store_true",
+                        help="明示時のみ、所有外を含む従来の広域SITL cleanupを行う")
+    args = parser.parse_args()
+    address = " ".join(args.address).strip()
     if not address:
         try:
             address = input("どこを見回りますか？（住所や地名）: ").strip()
@@ -89,9 +113,13 @@ def main():
     print("   「%s」→ 緯度 %.6f, 経度 %.6f （%s）" % (address, lat, lon, source))
 
     print("2) その場所でシミュレータを起動します…（30秒ほどかかります）")
-    sitl = launch_sitl(lat, lon)
     try:
-        if not wait_for_port(SIM_HOST, SIM_PORT):
+        sitl = launch_sitl(lat, lon)
+    except RuntimeError as e:
+        print("   シミュレータを起動できません: %s" % e, file=sys.stderr)
+        return 1
+    try:
+        if not wait_for_owned_sitl(sitl):
             print("   シミュレータの起動に失敗しました。")
             return 1
         print("   起動OK")
@@ -107,7 +135,7 @@ def main():
         return 0
     finally:
         print("   シミュレータを片付けます…")
-        stop_sitl(sitl)
+        stop_sitl(sitl, force_cleanup=args.force_cleanup)
 
 
 if __name__ == "__main__":
