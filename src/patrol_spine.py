@@ -26,6 +26,7 @@ import time
 
 from dronekit import connect, VehicleMode, LocationGlobal, LocationGlobalRelative, Command
 from pymavlink import mavutil
+import geo_safety
 
 DEFAULT_CONNECT = "udp:127.0.0.1:14550"
 DEFAULT_SIZE_M = 50.0   # 中心から各辺までの距離(m)。四角の一辺は約 2*SIZE。
@@ -44,10 +45,9 @@ def get_location_metres(original_location, dNorth, dEast):
 
 
 def get_distance_metres(aLocation1, aLocation2):
-    """2地点間の地表距離(m)の近似。"""
-    dlat = aLocation2.lat - aLocation1.lat
-    dlong = aLocation2.lon - aLocation1.lon
-    return math.sqrt((dlat * dlat) + (dlong * dlong)) * 1.113195e5
+    """2地点間の地表距離(m)。geo_safety と同じ haversine を使う。"""
+    return geo_safety.haversine_m(aLocation1.lat, aLocation1.lon,
+                                  aLocation2.lat, aLocation2.lon)
 
 
 def distance_to_current_waypoint(vehicle):
@@ -55,7 +55,14 @@ def distance_to_current_waypoint(vehicle):
     nextwaypoint = vehicle.commands.next
     if nextwaypoint == 0:
         return None
-    missionitem = vehicle.commands[nextwaypoint - 1]  # commands は 0 始まり
+    index = nextwaypoint - 1
+    try:
+        if index < 0 or index >= len(vehicle.commands):
+            return None
+        missionitem = vehicle.commands[index]  # commands は 0 始まり
+    except (IndexError, KeyError, TypeError):
+        # commands.next とローカルのミッションキャッシュは非同期に更新される。
+        return None
     lat, lon, alt = missionitem.x, missionitem.y, missionitem.z
     target = LocationGlobalRelative(lat, lon, alt)
     return get_distance_metres(vehicle.location.global_frame, target)
@@ -121,23 +128,70 @@ def build_polygon_mission(vehicle, corners_latlng, alt_m):
     return len(corners_latlng)
 
 
+def _connected(vehicle):
+    return not getattr(vehicle, "_closed", False) and getattr(vehicle, "last_heartbeat", 0) < 10
+
+
+def _wait_mode(vehicle, name, timeout=15):
+    vehicle.mode = VehicleMode(name)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not _connected(vehicle):
+            raise RuntimeError("接続が失われました")
+        if vehicle.mode and vehicle.mode.name == name:
+            return
+        time.sleep(0.5)
+    raise RuntimeError("%sモードへの切替を確認できません" % name)
+
+
+def _wait_disarmed(vehicle, timeout=120, land_after=90, on_poll=None,
+                   on_land_fallback=None):
+    """着地完了を armed=False で確認する。期限後の成功扱いはしない。"""
+    started = time.time()
+    land_requested = False
+    while time.time() - started < timeout:
+        if not _connected(vehicle):
+            raise RuntimeError("接続が失われました")
+        if not vehicle.armed:
+            return
+        if on_poll is not None:
+            on_poll()
+        if (not land_requested and land_after is not None and
+                time.time() - started > land_after):
+            _wait_mode(vehicle, "LAND")
+            land_requested = True
+            if on_land_fallback is not None:
+                on_land_fallback()
+        time.sleep(1)
+    raise RuntimeError("帰還を確認できませんでした（着地・ディスアーム未確認）")
+
+
 def arm_and_takeoff(vehicle, target_alt):
     """アーム前チェックを待ってからアーム→離陸(target_alt まで)。"""
     print("離陸前チェック中...")
+    deadline = time.time() + 120
     while not vehicle.is_armable:
+        if not _connected(vehicle): raise RuntimeError("接続が失われました")
+        if time.time() >= deadline: raise RuntimeError("armable待ちがtimeout")
         print(" 機体の初期化待ち...")
         time.sleep(1)
 
     print("アーム(GUIDEDモード)")
-    vehicle.mode = VehicleMode("GUIDED")
+    _wait_mode(vehicle, "GUIDED")
     vehicle.armed = True
+    deadline = time.time() + 30
     while not vehicle.armed:
+        if not _connected(vehicle): raise RuntimeError("接続が失われました")
+        if time.time() >= deadline: raise RuntimeError("アームを確認できません")
         print(" アーム待ち...")
         time.sleep(1)
 
     print("離陸！")
     vehicle.simple_takeoff(target_alt)
+    deadline = time.time() + 60
     while True:
+        if not _connected(vehicle): raise RuntimeError("接続が失われました")
+        if time.time() >= deadline: raise RuntimeError("上昇を確認できません")
         alt = vehicle.location.global_relative_frame.alt
         print(" 高度: %.1f m" % (alt or 0.0))
         if alt is not None and alt >= target_alt * 0.95:
@@ -152,6 +206,8 @@ def wait_until_ready(vehicle, timeout=120):
     print("機体の準備(GPS/EKF)を待機...")
     waited = 0
     while not vehicle.is_armable:
+        if not _connected(vehicle):
+            raise RuntimeError("接続が失われました")
         fix = vehicle.gps_0.fix_type if vehicle.gps_0 else "?"
         print(" 初期化待ち... GPS fix=%s" % fix)
         time.sleep(1)
@@ -182,10 +238,23 @@ def run_patrol(vehicle, size_m, alt_m, center=None):
 
     print("巡回開始 (AUTOモード)")
     vehicle.commands.next = 0
-    vehicle.mode = VehicleMode("AUTO")
+    _wait_mode(vehicle, "AUTO")
 
+    deadline = time.time() + 90 + num_corners * 45
+    last_progress = time.time()
+    previous_wp = -1
     while True:
+        if not _connected(vehicle): raise RuntimeError("接続が失われました")
+        if time.time() >= deadline: raise RuntimeError("ミッション進捗がtimeout")
+        mode = vehicle.mode.name if vehicle.mode else ""
+        if mode in ("RTL", "LAND"):
+            raise RuntimeError("安全機構により%sへ切り替わりました" % mode)
+        if mode != "AUTO": raise RuntimeError("AUTOモードが解除されました")
         nextwp = vehicle.commands.next
+        if nextwp != previous_wp:
+            previous_wp, last_progress = nextwp, time.time()
+        elif time.time() - last_progress > 60:
+            raise RuntimeError("ミッション進捗が60秒停止しました")
         dist = distance_to_current_waypoint(vehicle)
         # 角の何個目か(離陸=seq1 を除いた進捗)を平易に表示
         corner_idx = max(0, nextwp - 1)
@@ -198,7 +267,9 @@ def run_patrol(vehicle, size_m, alt_m, center=None):
         time.sleep(1)
 
     print("帰還(RTL)")
-    vehicle.mode = VehicleMode("RTL")
+    _wait_mode(vehicle, "RTL")
+    _wait_disarmed(vehicle)
+    print("着地・ディスアームを確認")
 
 
 def main():

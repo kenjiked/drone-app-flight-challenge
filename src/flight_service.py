@@ -19,6 +19,7 @@
 from __future__ import print_function
 
 import math
+import os
 import threading
 import time
 import traceback
@@ -35,8 +36,10 @@ from patrol_spine import (
     distance_to_current_waypoint,
     get_distance_metres,
     get_location_metres,
+    _wait_mode,
+    _wait_disarmed,
 )
-from plan_and_fly import launch_sitl, stop_sitl, wait_for_port, SIM_HOST, SIM_PORT, CONNECT_STR
+from plan_and_fly import launch_sitl, stop_sitl, wait_for_owned_sitl, SIM_HOST, SIM_PORT, CONNECT_STR
 
 # --- 飛行パラメータの既定 ---
 DEFAULT_SIDE_M = 160.0   # 巡回の一辺(m)。UIのスライダ既定と合わせる。
@@ -71,6 +74,7 @@ class FlightManager(object):
         self._stop_flag = False
         self._sitl = None
         self._vehicle = None
+        self._telemetry_failures = {}
         self._state = self._initial_state()
 
     # ------------------------------------------------------------------ 状態
@@ -112,6 +116,9 @@ class FlightManager(object):
             "finished_at": None,
             "max_alt": 0.0,        # 飛行中の最高高度(m)（飛行日誌用）
             "flight_log": None,    # 飛行終了時に自動生成する飛行日誌テキスト
+            "degraded": False,
+            "degraded_reasons": [],
+            "telemetry_updated_at": {},
         }
 
     def _set(self, **kw):
@@ -215,6 +222,7 @@ class FlightManager(object):
                 perim += geo_safety.haversine_m(a[0], a[1], b[0], b[1])
             horizontal = perim + 2 * corner_m
             zone_points = [[clat, clon]] + corners
+            zone_route = corners
         else:
             # 四角: 中心→角(対角) + 四辺 + 閉じ + 帰還(対角)
             half = side_m / 2.0
@@ -225,6 +233,7 @@ class FlightManager(object):
             if lat is not None and lon is not None:
                 zone_points = [[float(lat), float(lon)]] + \
                     geo_safety.square_corners(float(lat), float(lon), side_m)
+                zone_route = zone_points[1:]
 
         est_time = horizontal / CRUISE_SPEED_MPS + alt_m / CLIMB_SPEED_MPS * 2
         batt_ok = est_time < ENDURANCE_S * 0.6   # 往復＋余裕(60%)
@@ -304,7 +313,7 @@ class FlightManager(object):
                 hz = None
 
             # 重要施設・文化財: 同梱サンプル(皇居等) + OSM実データ(城・御所・史跡・軍事施設)を統合
-            hit = geo_safety.zones_hit(pts)
+            hit = geo_safety.zones_hit(zone_route)
             if hz is not None:
                 cul = hz.get("culture")
                 if cul and cul[1] < geo_safety.CULTURE_WARN_M and cul[0] not in hit:
@@ -359,7 +368,7 @@ class FlightManager(object):
                     }
                     order.append("railway")
                 checks["hazard_offline"] = {
-                    "ok": False, "level": "warn",
+                    "ok": False, "level": "block", "status": "UNKNOWN",
                     "label": "送電線・学校/病院・文化財を確認できませんでした",
                     "detail": "オフラインのため確認できませんでした。インターネット接続時に自動で確認します",
                 }
@@ -401,16 +410,27 @@ class FlightManager(object):
                 }
             except Exception:
                 checks["weather"] = {
-                    "ok": False, "level": "warn",
+                    "ok": False, "level": "block", "status": "UNKNOWN",
                     "label": "天気を確認できませんでした",
                     "detail": "天気を確認できませんでした。風の強い日・雨の日は飛ばさないでください",
                 }
             order.append("weather")
 
-        # 飛行可否は block レベルのみで判定（warn は止めない）
+        # 外部安全データの取得不能は UNKNOWN。明示opt-in時だけ警告付きで続行する。
+        unknown = [k for k, c in checks.items() if c.get("status") == "UNKNOWN"]
+        for k in unknown:
+            checks[k]["status"] = "UNKNOWN"
+            checks[k]["level"] = "block"
+        degraded = bool(unknown) and os.environ.get("DRONE_ALLOW_DEGRADED") == "1"
         all_ok = all(c["ok"] for c in checks.values() if c.get("level") == "block")
+        if degraded:
+            all_ok = all(c["ok"] for k, c in checks.items()
+                         if c.get("level") == "block" and k not in unknown)
+            for k in unknown:
+                checks[k]["level"] = "warn"
         return {"ok": all_ok, "checks": checks, "order": order,
-                "est_time_s": round(est_time), "est_distance_m": round(horizontal)}
+                "est_time_s": round(est_time), "est_distance_m": round(horizontal),
+                "degraded": degraded, "degraded_reasons": unknown}
 
     # -------------------------------------------------------- ④実行(開始)
     def start(self, address=None, lat=None, lon=None, side_m=DEFAULT_SIDE_M,
@@ -423,35 +443,28 @@ class FlightManager(object):
         home 未指定なら巡回エリア中心(住所/多角形重心)をホームにする(従来どおり)。
         corners([[lat,lon],...] 3点以上) を渡すと、四角ではなくその多角形の外周を巡回する(UI C)。
         """
-        if self.is_running():
-            raise RuntimeError("すでに飛行中です")
-
         corners = _clean_corners(corners)
-        self._stop_flag = False
-        self._state = self._initial_state()
-        self._set(side_m=float(side_m), alt_m=float(alt_m), address=address,
-                  lat=lat, lon=lon, phase="geocoding", message="準備中…",
-                  started_at=time.time())
-        if home_lat is not None and home_lon is not None:
-            self._set(home_lat=float(home_lat), home_lon=float(home_lon))
-
-        self._thread = threading.Thread(
-            target=self._run,
-            args=(address, lat, lon, float(side_m), float(alt_m), connect_str, corners,
-                  home_lat, home_lon),
-            daemon=True)
-        self._thread.start()
+        with self._lock:
+            if self._state["phase"] not in ("idle", "done", "error") or \
+                    (self._thread is not None and self._thread.is_alive()):
+                raise RuntimeError("すでに飛行中です")
+            self._stop_flag = False
+            self._state = self._initial_state()
+            self._state.update(side_m=float(side_m), alt_m=float(alt_m), address=address,
+                               lat=lat, lon=lon, phase="geocoding", message="準備中…",
+                               started_at=time.time())
+            if home_lat is not None and home_lon is not None:
+                self._state.update(home_lat=float(home_lat), home_lon=float(home_lon))
+            self._thread = threading.Thread(
+                target=self._run,
+                args=(address, lat, lon, float(side_m), float(alt_m), connect_str, corners,
+                      home_lat, home_lon), daemon=True)
+            self._thread.start()
         return self.snapshot()
 
     def stop(self):
         """飛行を止めて帰還(RTL)させ、片付ける。"""
         self._stop_flag = True
-        v = self._vehicle
-        if v is not None:
-            try:
-                v.mode = VehicleMode("RTL")
-            except Exception:
-                pass
         return self.snapshot()
 
     # ------------------------------------------------------ 実処理(別スレッド)
@@ -480,6 +493,16 @@ class FlightManager(object):
             hlon = home_lon if home_lon is not None else lon
             self._set(home_lat=hlat, home_lon=hlon)
 
+            safety = self.precheck(side_m, alt_m, lat=lat, lon=lon, corners=corners,
+                                   home_lat=hlat, home_lon=hlon)
+            if not safety["ok"]:
+                raise RuntimeError("離陸前の安全確認に合格しませんでした")
+            if safety.get("degraded"):
+                reasons = safety.get("degraded_reasons") or []
+                self._set(degraded=True, degraded_reasons=reasons)
+                for reason in reasons:
+                    self._add_event(3, "SAFETY DEGRADED: %s" % reason)
+
             # 2) SITL接続(既存に接続 or 自動起動)
             target = connect_str
             if target:
@@ -487,7 +510,7 @@ class FlightManager(object):
             else:
                 self._set(phase="launching", message="シミュレータを起動中…（約30秒）")
                 self._sitl = launch_sitl(hlat, hlon)   # 離発着地点をSITLホームにする
-                if not wait_for_port(SIM_HOST, SIM_PORT):
+                if not wait_for_owned_sitl(self._sitl, SIM_HOST, SIM_PORT):
                     raise RuntimeError("シミュレータの起動に失敗しました")
                 target = CONNECT_STR
                 self._set(phase="connecting", message="ArduPilotに接続中…")
@@ -508,7 +531,7 @@ class FlightManager(object):
                           finished_at=time.time())
                 self._set(flight_log=self._build_flight_log("完了（予定どおり帰還）"))
             else:
-                # ユーザーが途中で中止 → 帰還させて終了(終端フェーズにする)
+                # _fly はディスアームを確認してからのみ戻る。
                 self._set(phase="done", message="中止しました。ドローンは帰還しました。",
                           finished_at=time.time())
                 self._set(flight_log=self._build_flight_log("途中で中止（自動帰還）"))
@@ -529,7 +552,7 @@ class FlightManager(object):
         t0 = time.time()
         while not vehicle.is_armable:
             if self._stop_flag:
-                return
+                raise RuntimeError("離陸前に中止しました")
             self._push_telemetry(vehicle, center, half)
             if time.time() - t0 > 120:
                 raise RuntimeError("機体の準備が整いませんでした（GPSを受信できる場所か確認してください）")
@@ -558,75 +581,48 @@ class FlightManager(object):
         # フェンスは離発着地点(ホーム)中心なので、半径=ホーム→最遠地点+余裕30m で自動フィット。
         # 高度上限も巡回高度+15m に自動フィット（設計 safety-design.md §5「統合」）。
         self._set(message="安全設定（フェンス等）を機体に送信中…")
-        try:
-            st = self.snapshot()
-            hlat = st.get("home_lat")
-            hlon = st.get("home_lon")
-            if hlat is None or hlon is None:
-                hlat, hlon = center.lat, center.lon
-            fence_r = max(geo_safety.haversine_m(hlat, hlon, c[0], c[1]) for c in route) + 30.0
-            fence_alt = alt_m + 15.0
-            rtl_alt_m = max(alt_m, 15.0)   # 帰還は巡回高度以上で（低空で戻って衝突しない）
-            safety_params = {
-                "FENCE_ACTION": 1,                  # 超えたら自動RTL
-                "FENCE_TYPE": 3,                    # 円 + 最大高度
-                "FENCE_RADIUS": float(round(fence_r)),
-                "FENCE_ALT_MAX": float(round(fence_alt)),
-                "FENCE_ENABLE": 1,                  # 最後に有効化
-                "RTL_ALT_M": float(round(rtl_alt_m)),   # m（旧RTL_ALT[cm]は現行でRTL_ALT_M[m]に改名）
-                "FS_GCS_TIMEOUT": 10,               # 通信断とみなすまでの秒数(1Hzハートビートに余裕)
-                "FS_GCS_ENABLE": 1,                 # 通信断→自動RTL
-                "BATT_FS_LOW_ACT": 2,               # 電池低下→自動RTL
-            }
-            for k, v in safety_params.items():
-                # 既に同じ値なら設定しない（dronekit は同値設定だと確認応答を検知できず
-                # 30秒タイムアウトするため。値が違う時だけ書き込む）
-                try:
-                    cur = vehicle.parameters.get(k)
-                except Exception:
-                    cur = None
-                if cur is not None and abs(float(cur) - float(v)) < 1e-3:
-                    continue
-                vehicle.parameters[k] = v
-            self._add_event(6, "安全設定を投入: フェンス半径%dm・上限高度%dm・帰還高度%dm・通信断/電池FS有効"
-                            % (round(fence_r), round(fence_alt), round(rtl_alt_m)))
-        except Exception as e:
-            self._add_event(4, "安全設定の投入に失敗（既定設定のまま飛行）: %s" % e)
+        self._apply_safety_parameters(vehicle, center, route, alt_m)
 
         # アーム→離陸
         self._set(phase="takeoff", message="離陸中…")
         self._add_event(6, "GUIDEDでアーム→離陸(%dm)を指示" % round(alt_m))
-        vehicle.mode = VehicleMode("GUIDED")
+        _wait_mode(vehicle, "GUIDED")
         vehicle.armed = True
+        arm_deadline = time.time() + 45
         while not vehicle.armed:
             if self._stop_flag:
-                return
+                break
+            if time.time() >= arm_deadline:
+                raise RuntimeError("アームを確認できませんでした（pre-armチェックを確認してください）")
             self._push_telemetry(vehicle, center, half)
             time.sleep(1)
-        vehicle.simple_takeoff(alt_m)
+        if not self._stop_flag:
+            vehicle.simple_takeoff(alt_m)
         t0 = time.time()
         while True:
             if self._stop_flag:
-                return
+                break
             self._push_telemetry(vehicle, center, half)
             cur = vehicle.location.global_relative_frame.alt or 0.0
             if cur >= alt_m * 0.95:
                 break
-            if time.time() - t0 > 60:   # 無限ハング防止（60秒で上がらなければ異常）
+            if time.time() - t0 > 60:   # 無限ハング防止（60秒で上がらければ異常）
                 raise RuntimeError("離陸できませんでした（高度が上がらない）")
             time.sleep(1)
 
         # AUTOで巡回
-        self._set(phase="patrol", message="みまわり中…")
+        if not self._stop_flag:
+            self._set(phase="patrol", message="みまわり中…")
         self._add_event(6, "AUTOモードへ切替: ミッション(巡回)を自動実行")
-        vehicle.commands.next = 0
-        vehicle.mode = VehicleMode("AUTO")
+        if not self._stop_flag:
+            vehicle.commands.next = 0
+            _wait_mode(vehicle, "AUTO")
         last_seq = 1 + num_corners + 1   # takeoff(1) + 角(num) + 閉じ(1)
         # 完了検出を堅牢化: 最終到達 / 最終WP付近で進捗停止 / 安全タイムアウト の三段構え
         # （ミッション完走後に commands.next が進まず"⑤で固まる"のを防ぐ）
         patrol_deadline = time.time() + 90 + num_corners * 45
         prev_next, stall = -1, 0
-        while True:
+        while not self._stop_flag:
             if self._stop_flag:
                 break
             self._push_telemetry(vehicle, center, half)
@@ -657,78 +653,133 @@ class FlightManager(object):
         # 帰還(RTL)。安全機構が既にLANDを選んでいたら邪魔しない
         self._set(phase="rtl", message="もどっています…（自動帰還）")
         cur_mode = vehicle.mode.name if vehicle.mode else ""
-        if cur_mode != "LAND":
-            if cur_mode != "RTL":
-                self._add_event(6, "RTLモードへ切替: 離発着地点へ自動帰還")
-            vehicle.mode = VehicleMode("RTL")
-        t0 = time.time()
-        while time.time() - t0 < 120:
-            self._push_telemetry(vehicle, center, half)
-            if not vehicle.armed:
-                break
-            cur = vehicle.location.global_relative_frame.alt
-            if cur is not None and cur < 1.5:   # 着地(高度が有効かつ低い)。Noneでは誤終了しない
-                break
-            time.sleep(1)
+        if cur_mode != "LAND" and cur_mode != "RTL":
+            self._add_event(6, "RTLモードへ切替: 離発着地点へ自動帰還")
+            _wait_mode(vehicle, "RTL")
+        _wait_disarmed(
+            vehicle,
+            on_poll=lambda: self._push_telemetry(vehicle, center, half),
+            on_land_fallback=lambda: self._add_event(4, "RTL完了未確認のためLANDへ切替"),
+        )
         self._add_event(6, "着地・ディスアームを確認（みまわり終了）")
+
+    def _apply_safety_parameters(self, vehicle, center, route, alt_m):
+        """必須/任意の機体安全パラメータを書込み、読み戻して確認する。"""
+        required = {}
+        optional = {}
+        try:
+            st = self.snapshot()
+            hlat = st.get("home_lat")
+            hlon = st.get("home_lon")
+            if hlat is None or hlon is None:
+                hlat, hlon = center.lat, center.lon
+            fence_r = max(geo_safety.haversine_m(hlat, hlon, c[0], c[1]) for c in route) + 30.0
+            fence_alt = alt_m + 15.0
+            rtl_alt_m = max(alt_m, 15.0)
+            required = {
+                "FENCE_ACTION": 1,                  # 超えたら自動RTL
+                "FENCE_TYPE": 3,                    # 円 + 最大高度
+                "FENCE_RADIUS": float(round(fence_r)),
+                "FENCE_ALT_MAX": float(round(fence_alt)),
+                "FENCE_ENABLE": 1,                  # 最後に有効化
+                "FS_GCS_ENABLE": 1,                 # 通信断→自動RTL
+                "BATT_FS_LOW_ACT": 2,               # 電池低下→自動RTL
+            }
+            optional = {"RTL_ALT_M": float(round(rtl_alt_m)), "FS_GCS_TIMEOUT": 10}
+            failures = []
+            for k, v in list(required.items()) + list(optional.items()):
+                deadline = time.time() + 8
+                confirmed = False
+                while time.time() < deadline:
+                    try:
+                        cur = vehicle.parameters.get(k)
+                        if cur is None or abs(float(cur) - float(v)) >= 1e-3:
+                            vehicle.parameters[k] = v
+                            time.sleep(0.5)
+                            cur = vehicle.parameters.get(k)
+                        if cur is not None and abs(float(cur) - float(v)) < 1e-3:
+                            confirmed = True
+                            break
+                    except Exception:
+                        time.sleep(0.5)
+                if not confirmed:
+                    failures.append(k)
+            required_failures = [k for k in failures if k in required]
+            if required_failures:
+                raise RuntimeError("必須安全パラメータを確認できません: %s" % ", ".join(required_failures))
+            if failures:
+                self._add_event(4, "任意安全パラメータを確認できません: %s" % ", ".join(failures))
+            self._add_event(6, "安全設定を投入: フェンス半径%dm・上限高度%dm・帰還高度%dm・通信断/電池FS有効"
+                            % (round(fence_r), round(fence_alt), round(rtl_alt_m)))
+        except Exception as e:
+            reason = str(e)
+            if os.environ.get("DRONE_ALLOW_DEGRADED") != "1":
+                raise RuntimeError("安全設定を確認できないためアームしません: %s" % reason)
+            reasons = list(self.snapshot().get("degraded_reasons") or [])
+            reasons.append(reason)
+            self._set(degraded=True, degraded_reasons=reasons)
+            self._add_event(3, "SAFETY DEGRADED: %s" % reason)
 
     def _push_telemetry(self, vehicle, center, half):
         """機体の実データを読み、状態と安全判定を更新する。"""
-        try:
-            att = vehicle.attitude
-            roll = att.roll if att else 0.0
-            pitch = att.pitch if att else 0.0
-            attitude_ok = abs(roll) < 0.52 and abs(pitch) < 0.52  # ±30度以内
+        now = time.time()
+        updates, stamps, failed = {}, dict(self.snapshot().get("telemetry_updated_at") or {}), []
 
-            loc = vehicle.location.global_relative_frame
-            alt = loc.alt if loc and loc.alt is not None else 0.0
-
-            # 範囲チェック + 地図用の機体現在地
-            gframe = vehicle.location.global_frame
-            in_range = None
-            veh_lat = veh_lon = None
-            if gframe and gframe.lat is not None:
-                dist = get_distance_metres(gframe, center)
-                in_range = dist <= half * math.sqrt(2) * 1.3
-                veh_lat, veh_lon = gframe.lat, gframe.lon
-
-            level = vehicle.battery.level if vehicle.battery else None
-            battery_ok = (level is None) or (level > 20)
-
-            wp_total = self._state.get("wp_total", NUM_CORNERS)
-            wp_next = vehicle.commands.next
-            wp_index = max(0, min(wp_total, wp_next - 1))
-            wp_dist = distance_to_current_waypoint(vehicle)
-
-            # ArduPilot 内部の状態（可視化用）。取得失敗は None のまま。
-            gps = vehicle.gps_0
+        def read_item(name, keys, reader):
             try:
-                sys_status = vehicle.system_status.state if vehicle.system_status else None
+                values = reader()
+                updates.update(values)
+                stamps[name] = now
+                self._telemetry_failures[name] = 0
             except Exception:
-                sys_status = None
+                updates.update((key, None) for key in keys)
+                stamps[name] = now
+                self._telemetry_failures[name] = self._telemetry_failures.get(name, 0) + 1
+                if self._telemetry_failures[name] == 3:
+                    failed.append(name)
 
-            self._set(
-                mode=vehicle.mode.name if vehicle.mode else None,
-                armed=bool(vehicle.armed),
-                alt=round(alt, 1),
-                max_alt=round(max(alt, self._state.get("max_alt") or 0.0), 1),
-                battery=level,
-                attitude_ok=attitude_ok,
-                in_range=in_range,
-                battery_ok=battery_ok,
-                wp_index=wp_index,
-                wp_distance=round(wp_dist) if wp_dist is not None else None,
-                veh_lat=veh_lat,
-                veh_lon=veh_lon,
-                ekf_ok=bool(vehicle.ekf_ok) if vehicle.ekf_ok is not None else None,
-                gps_fix=gps.fix_type if gps else None,
-                gps_sats=gps.satellites_visible if gps else None,
-                armable=bool(vehicle.is_armable),
-                sys_status=sys_status,
-            )
-        except Exception:
-            # テレメトリ取得失敗は致命的ではない。次の周回で回復を試みる。
-            pass
+        read_item("attitude", ("attitude_ok",), lambda: {
+            "attitude_ok": abs(vehicle.attitude.roll) < 0.52 and abs(vehicle.attitude.pitch) < 0.52})
+        def altitude():
+            alt = vehicle.location.global_relative_frame.alt
+            if alt is None: raise ValueError("altitude unavailable")
+            return {"alt": round(alt, 1),
+                    "max_alt": round(max(alt, self.snapshot().get("max_alt") or 0.0), 1)}
+        read_item("altitude", ("alt",), altitude)
+        def position():
+            loc = vehicle.location.global_frame
+            if loc is None or loc.lat is None or loc.lon is None: raise ValueError("position unavailable")
+            return {"veh_lat": loc.lat, "veh_lon": loc.lon,
+                    "in_range": get_distance_metres(loc, center) <= half * math.sqrt(2) * 1.3}
+        read_item("position", ("veh_lat", "veh_lon", "in_range"), position)
+        def battery():
+            level = vehicle.battery.level if vehicle.battery else None
+            if level is None: raise ValueError("battery unavailable")
+            return {"battery": level, "battery_ok": level > 20}
+        read_item("battery", ("battery", "battery_ok"), battery)
+        def mission():
+            total = self.snapshot().get("wp_total", NUM_CORNERS)
+            nxt = vehicle.commands.next
+            dist = distance_to_current_waypoint(vehicle)
+            return {"wp_index": max(0, min(total, nxt - 1)),
+                    "wp_distance": round(dist) if dist is not None else None}
+        read_item("mission", ("wp_index", "wp_distance"), mission)
+        def basics():
+            gps = vehicle.gps_0
+            return {"mode": vehicle.mode.name if vehicle.mode else None,
+                    "armed": bool(vehicle.armed), "ekf_ok": vehicle.ekf_ok,
+                    "gps_fix": gps.fix_type if gps else None,
+                    "gps_sats": gps.satellites_visible if gps else None,
+                    "armable": bool(vehicle.is_armable),
+                    "sys_status": vehicle.system_status.state if vehicle.system_status else None}
+        read_item("vehicle", ("mode", "armed", "ekf_ok", "gps_fix", "gps_sats", "armable", "sys_status"), basics)
+        # Current attempt time records when UNKNOWN was established; successful values also get freshness time.
+        for name in self._telemetry_failures:
+            stamps[name] = now
+        updates["telemetry_updated_at"] = stamps
+        self._set(**updates)
+        for name in failed:
+            self._add_event(4, "テレメトリ%sを3回連続で取得できません" % name)
 
     def _cleanup(self):
         v = self._vehicle
