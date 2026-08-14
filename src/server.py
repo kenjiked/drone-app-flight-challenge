@@ -23,10 +23,13 @@ Demo flow:
 """
 from __future__ import print_function
 
+import hmac
 import json
 import os
+import secrets
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 # Make project modules under src importable.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -36,6 +39,9 @@ HOST = os.environ.get("DRONE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("DRONE_PORT", "8000"))
 # If set, connect to existing SITL instead of launching it (useful with --map).
 FORCE_CONNECT = os.environ.get("DRONE_CONNECT")
+TOKEN = os.environ.get("DRONE_TOKEN") or secrets.token_urlsafe(32)
+MAX_BODY_BYTES = 64 * 1024
+READ_TIMEOUT_SECONDS = 10
 
 UI_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui")
 UI_FILE = os.path.join(UI_DIR, "app.html")
@@ -68,8 +74,64 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _forbidden(self, reason):
+        self.log_error("request rejected: %s", reason)
+        self._send_json({"error": "Forbidden"}, 403)
+
+    def _request_path(self):
+        return urlsplit(self.path).path
+
+    def _expected_authorities(self):
+        return {"127.0.0.1:%d" % PORT, "localhost:%d" % PORT,
+                "%s:%d" % (HOST, PORT)}
+
+    def _valid_host(self):
+        host = self.headers.get("Host", "").lower()
+        return host in {item.lower() for item in self._expected_authorities()}
+
+    def _valid_origin(self):
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        parsed = urlsplit(origin)
+        return (parsed.scheme == "http" and not parsed.path and
+                parsed.netloc.lower() in
+                {item.lower() for item in self._expected_authorities()})
+
+    def _validate_request(self, is_post=False):
+        if not self._valid_host():
+            self._forbidden("invalid Host header")
+            return False
+        if self._request_path().startswith("/api/"):
+            supplied = self.headers.get("X-Drone-Token", "")
+            if not supplied or not hmac.compare_digest(supplied, TOKEN):
+                self._forbidden("invalid API token")
+                return False
+        if is_post:
+            if not self._valid_origin():
+                self._forbidden("invalid Origin header")
+                return False
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                self._forbidden("invalid Content-Type")
+                return False
+            if self.headers.get("Transfer-Encoding"):
+                self._forbidden("unsupported Transfer-Encoding")
+                return False
+        return True
+
     def _read_json(self):
-        length = int(self.headers.get("Content-Length", 0) or 0)
+        try:
+            length = int(self.headers.get("Content-Length", 0) or 0)
+        except ValueError:
+            self._send_json({"error": "Invalid request"}, 400)
+            return None
+        if length < 0:
+            self._send_json({"error": "Invalid request"}, 400)
+            return None
+        if length > MAX_BODY_BYTES:
+            self._send_json({"error": "Request too large"}, 413)
+            return None
         if length == 0:
             return {}
         raw = self.rfile.read(length)
@@ -80,13 +142,16 @@ class Handler(BaseHTTPRequestHandler):
 
     # -------------------------------------------------------------------- GET
     def do_GET(self):
-        if self.path in ("/", "/index.html", "/app.html"):
+        if not self._validate_request():
+            return
+        path = self._request_path()
+        if path in ("/", "/index.html", "/app.html"):
             self._send_file(UI_FILE, "text/html; charset=utf-8")
-        elif self.path == "/mockup.html":
+        elif path == "/mockup.html":
             self._send_file(os.path.join(UI_DIR, "mockup.html"), "text/html; charset=utf-8")
-        elif self.path == "/api/status":
+        elif path == "/api/status":
             self._send_json(manager.snapshot())
-        elif self.path == "/api/config":
+        elif path == "/api/config":
             self._send_json({"side_m": DEFAULT_SIDE_M, "alt_m": DEFAULT_ALT_M,
                              "auto_launch": FORCE_CONNECT is None})
         else:
@@ -94,16 +159,23 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------------- POST
     def do_POST(self):
+        if not self._validate_request(is_post=True):
+            return
+        path = self._request_path()
         try:
-            if self.path == "/api/geocode":
+            if path == "/api/geocode":
                 data = self._read_json()
+                if data is None:
+                    return
                 addr = (data.get("address") or "").strip()
                 if not addr:
                     return self._send_json({"error": "Address is empty"}, 400)
                 self._send_json(manager.geocode(addr))
 
-            elif self.path == "/api/precheck":
+            elif path == "/api/precheck":
                 data = self._read_json()
+                if data is None:
+                    return
                 side = float(data.get("side", DEFAULT_SIDE_M))
                 alt = float(data.get("alt", DEFAULT_ALT_M))
                 self._send_json(manager.precheck(
@@ -111,8 +183,10 @@ class Handler(BaseHTTPRequestHandler):
                     corners=data.get("corners"),
                     home_lat=data.get("home_lat"), home_lon=data.get("home_lon")))
 
-            elif self.path == "/api/start":
+            elif path == "/api/start":
                 data = self._read_json()
+                if data is None:
+                    return
                 self._send_json(manager.start(
                     address=(data.get("address") or None),
                     lat=data.get("lat"),
@@ -125,7 +199,10 @@ class Handler(BaseHTTPRequestHandler):
                     home_lon=data.get("home_lon"),
                 ))
 
-            elif self.path == "/api/stop":
+            elif path == "/api/stop":
+                data = self._read_json()
+                if data is None:
+                    return
                 self._send_json(manager.stop())
 
             else:
@@ -134,12 +211,20 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": str(e)}, 400)
 
 
+class DroneHTTPServer(ThreadingHTTPServer):
+    def get_request(self):
+        request, client_address = super().get_request()
+        request.settimeout(READ_TIMEOUT_SECONDS)
+        return request, client_address
+
+
 def main():
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    server = DroneHTTPServer((HOST, PORT), Handler)
     mode = ("Connect to running SITL (%s)" % FORCE_CONNECT) if FORCE_CONNECT else "Launch SITL automatically"
     print("=" * 56)
     print(" DIY Patrol Drone — web server started")
-    print("  URL   : http://%s:%d" % (HOST, PORT))
+    display_host = "127.0.0.1" if HOST == "0.0.0.0" else HOST
+    print("  URL   : http://%s:%d/?t=%s" % (display_host, PORT, TOKEN))
     print("  Mode   : %s" % mode)
     print("  Stop   : Ctrl+C")
     print("=" * 56)

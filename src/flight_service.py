@@ -320,7 +320,7 @@ class FlightManager(object):
                 "detail": "The route avoids palaces, castles, and historic sites (OpenStreetMap + demo data)"
                     if nofly_ok else
                     ("The route is over or very close to %s — permission or special care may be required (such as DIPS)"
-                     % "、".join(hit)),
+                     % ", ".join(hit)),
             }
             order.append("nofly")
 
@@ -342,10 +342,10 @@ class FlightManager(object):
                         ok = d >= warn_m
                         checks[key] = {"ok": ok, "level": "warn",
                                        "label": ok_label if ok else ng_label,
-                                       "detail": ("Nearest %s (%s) is about %dm away"
-                                                  % (kind, name, round(d))) if ok else
-                                                 ("%s %s is about %dm away — overhead or nearby flight is unsafe; move the route"
-                                                  % (kind, name, round(d)))}
+                                       "detail": ("%s is about %d m away (nearest %s)"
+                                                  % (name, round(d), kind)) if ok else
+                                                 ("%s is about %d m away — overhead or nearby flight is unsafe; move the route"
+                                                  % (name, round(d)))}
                     order.append(key)
             else:
                 rail = geo_safety.railway_near(pts)   # Offline fallback sample.

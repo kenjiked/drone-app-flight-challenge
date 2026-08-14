@@ -52,7 +52,7 @@
   .panel h2 { font-size:17px; margin:0 0 4px; } .panel .sub { color:#64748b; font-size:13px; margin:0 0 14px; }
   label { font-weight:600; font-size:13px; }
   input[type=text] { width:100%; padding:12px; font-size:15px; border:1px solid #cbd5e1; border-radius:10px; margin-top:6px; }
-  input[type=range] { width:100%; margin-top:8px; }
+  input[type=range] { width:100%; box-sizing:border-box; margin-top:8px; }
   .btn { display:block; width:100%; padding:14px; font-size:15px; font-weight:700; border:none; border-radius:12px; color:#fff; background:var(--blue); margin-top:14px; cursor:pointer; }
   .btn:disabled { opacity:.55; cursor:progress; }
   .btn.green { background:var(--green); } .btn.ghost { background:#e2e8f0; color:#334155; } .btn.big { padding:20px; font-size:18px; }
@@ -290,6 +290,15 @@
 </div>
 
 <script>
+  const initialUrl = new URL(window.location.href);
+  const queryToken = initialUrl.searchParams.get('t');
+  if(queryToken){
+    sessionStorage.setItem('droneToken', queryToken);
+    initialUrl.searchParams.delete('t');
+    history.replaceState(null, '', initialUrl.pathname + initialUrl.search + initialUrl.hash);
+  }
+  const droneToken = sessionStorage.getItem('droneToken') || '';
+
   let cur = 1;
   let geo = null;           // Latest geocode result {lat, lon, source, address}
   let statusTimer = null;   // Step 5 polling timer
@@ -405,8 +414,9 @@
   }
 
   async function api(path, body) {
-    const opt = body ? { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body) }
-                     : { method:"GET" };
+    const headers={"X-Drone-Token":droneToken};
+    const opt = body ? { method:"POST", headers:{...headers,"Content-Type":"application/json"}, body:JSON.stringify(body) }
+                     : { method:"GET", headers };
     const r = await fetch(path, opt);
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
@@ -568,7 +578,7 @@
       const sum=document.createElement('div');
       sum.className='cksum'+(ngs.length? (ngs.some(([,c])=>c.level==='block')?' bad':' warn'):'');
       sum.textContent = ngs.length
-        ? '⚠ '+ngs.length+' issue(s) · '+(entries.length-ngs.length)+' passed'
+        ? '⚠ '+ngs.length+' '+(ngs.length===1?'issue':'issues')+' · '+(entries.length-ngs.length)+' passed'
           +(ngs.some(([,c])=>c.level==='block')?' (change the plan)':' (flight is allowed)')
         : '✓ All '+entries.length+' checks passed';
       box.appendChild(sum);
