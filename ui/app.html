@@ -576,15 +576,19 @@
         const cls = c.ok ? ' pass' : (c.level==='warn' ? ' warn' : ' ng');
         const div=document.createElement('div');
         div.className='check'+cls;
-        div.innerHTML='<span class="i">'+(c.ok?'✓':'!')+'</span>'+
-          '<span class="txt"><b>'+c.label+'</b><small>'+c.detail+'</small></span>';
+        const icon=document.createElement('span'); icon.className='i'; icon.textContent=c.ok?'✓':'!';
+        const txt=document.createElement('span'); txt.className='txt';
+        const title=document.createElement('b'); title.textContent=c.label;
+        const detail=document.createElement('small'); detail.textContent=c.detail;
+        txt.append(title,detail); div.append(icon,txt);
         box.appendChild(div);
       }
       btn.disabled=!res.ok;
       btn.textContent=res.ok?'安全確認OK・次へ':'⚠ 計画を見直してください';
       mockEvaluate(box, side, alt);   // 残る未実装(建物高さ/地形)はモックのまま"評価している風"に
     }catch(e){
-      box.innerHTML='<div class="err">チェック失敗：'+e.message+'</div>';
+      box.replaceChildren(); const err=document.createElement('div'); err.className='err';
+      err.textContent='チェック失敗：'+e.message; box.appendChild(err);
     }
   }
 
@@ -609,8 +613,12 @@
     const rows=checks.map(c=>{
       const div=document.createElement('div');
       div.className='check evaluating';
-      div.innerHTML='<span class="i">◍</span>'+
-        '<span class="txt"><b>'+c.label+'<span class="tag mock">モック</span></b><small>評価中…</small></span>';
+      const icon=document.createElement('span'); icon.className='i'; icon.textContent='◍';
+      const txt=document.createElement('span'); txt.className='txt';
+      const title=document.createElement('b'); title.textContent=c.label;
+      const tag=document.createElement('span'); tag.className='tag mock'; tag.textContent='モック'; title.appendChild(tag);
+      const detail=document.createElement('small'); detail.textContent='評価中…';
+      txt.append(title,detail); div.append(icon,txt);
       box.appendChild(div);
       return div;
     });
@@ -641,7 +649,9 @@
       go(5);
       startPolling();
     }catch(e){
-      msg.innerHTML='<div class="err">開始できませんでした：'+e.message+'<br>もう一度お試しください。</div>';
+      msg.replaceChildren(); const err=document.createElement('div'); err.className='err';
+      err.append(document.createTextNode('開始できませんでした：'+e.message),document.createElement('br'),
+                 document.createTextNode('もう一度お試しください。')); msg.appendChild(err);
     }finally{
       btn.disabled=false; btn.textContent='▶ みまわりを開始';
     }
@@ -778,14 +788,14 @@
     const log=document.getElementById('apLog');
     if(s.events && s.events.length){
       const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
-      log.innerHTML = s.events.map(function(e){
+      log.replaceChildren(); s.events.forEach(function(e){
         const cls = e.sev<=2 ? 'crit' : (e.sev<=4 ? 'warn' : '');
         const ja = jaEvent(e.text);   // 訳せるものは日本語で（原文はツールチップ）
-        const body = ja ? escapeHtml(ja) : escapeHtml(e.text);
-        const title = ja ? ' title="'+escapeHtml(e.text)+'"' : '';
-        return '<div class="ln"'+title+'><span class="t">+'+(e.t!=null?e.t:0)+'s</span> <span class="'+cls+'">'+
-               body+'</span></div>';
-      }).join('');
+        const line=document.createElement('div'); line.className='ln'; if(ja) line.title=e.text;
+        const tm=document.createElement('span'); tm.className='t'; tm.textContent='+'+(e.t!=null?e.t:0)+'s';
+        const body=document.createElement('span'); body.className=cls; body.textContent=ja||e.text;
+        line.append(tm,document.createTextNode(' '),body); log.appendChild(line);
+      });
       if(atBottom) log.scrollTop = log.scrollHeight;
     }
   }
@@ -824,7 +834,8 @@
     document.getElementById('doneIcon').textContent=err?'⚠️':'✅';
     document.getElementById('doneTitle').textContent=err?'途中で停止しました':'みまわり完了';
     document.getElementById('doneSub').textContent=err?'':'ドローンは無事に戻りました。';
-    document.getElementById('doneErr').innerHTML=err?('<div class="err">'+(s.message||'')+'</div>'):'';
+    const doneErr=document.getElementById('doneErr'); doneErr.replaceChildren();
+    if(err){ const d=document.createElement('div'); d.className='err'; d.textContent=s.message||''; doneErr.appendChild(d); }
     // 飛行サマリー（時間・最高高度・地点数）※サマリー生成に失敗しても⑥へは必ず遷移する
     try{
       const st=document.getElementById('doneStats');
@@ -833,11 +844,11 @@
         const d=Math.max(0, Math.round(s.finished_at - s.started_at));
         dur=Math.floor(d/60)+'分'+String(d%60).padStart(2,'0')+'秒';
       }
-      st.innerHTML =
-        '<div>飛行時間<b>'+dur+'</b></div>'+
-        '<div>最高高度<b>'+Number(s.max_alt||0).toFixed(1)+' m</b></div>'+
-        '<div>みまわり地点<b>'+(s.wp_total||0)+' 地点</b></div>'+
-        '<div>電池残量<b>'+(s.battery!=null?s.battery+' %':'—')+'</b></div>';
+      st.replaceChildren();
+      [['飛行時間',dur],['最高高度',Number(s.max_alt||0).toFixed(1)+' m'],
+       ['みまわり地点',(s.wp_total||0)+' 地点'],['電池残量',s.battery!=null?s.battery+' %':'—']]
+       .forEach(([label,value])=>{ const d=document.createElement('div'); d.append(document.createTextNode(label));
+         const b=document.createElement('b'); b.textContent=value; d.appendChild(b); st.appendChild(d); });
       st.style.display='grid';
     }catch(e){ console.error('doneStats error', e); }
     go(6);
