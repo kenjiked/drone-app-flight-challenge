@@ -65,7 +65,7 @@ class ZoneTests(unittest.TestCase):
         self.assertEqual(geo_safety.zones_hit([[10, 10], [10, 11], [11, 11]]), [])
 
     def test_boundary_touch_counts_as_hit(self):
-        # 仕様固定: 頂点/辺が境界に接する場合も安全側に倒して「該当」とする。
+        # Contract: treat a vertex or edge touching the boundary as an intersection.
         self.assertTrue(geo_safety.zones_hit([[-1, -1], [0, 0], [-1, 1]]))
 
 

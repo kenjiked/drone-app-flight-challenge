@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>みまわり自作ドローン（Webアプリ・モック）</title>
+<title>DIY Patrol Drone (Web App Mockup)</title>
 <style>
   :root { --blue:#2563eb; --green:#16a34a; --amber:#d97706; --bg:#eef2f7; --ink:#0f172a; --line:#e2e8f0; }
   * { box-sizing:border-box; font-family:system-ui,"Hiragino Sans","Noto Sans JP",sans-serif; }
@@ -15,7 +15,7 @@
   header .conn b { color:#4ade80; }
   .view { display:none; } .view.active { display:block; }
 
-  /* ---- ダッシュボード ---- */
+  /* ---- Dashboard ---- */
   .dash { max-width:1000px; margin:22px auto; padding:0 16px; }
   .dash .top { display:flex; align-items:baseline; gap:12px; margin-bottom:14px; }
   .dash h2 { margin:0; font-size:20px; } .dash .top p { color:#64748b; font-size:13px; margin:0; }
@@ -30,7 +30,7 @@
   .scen.new .plus { font-size:32px; line-height:1; }
   .legend { color:#94a3b8; font-size:12px; margin-top:14px; }
 
-  /* ---- プランナー（地図＋パネル） ---- */
+  /* ---- Planner (map + panel) ---- */
   .back { max-width:1000px; margin:16px auto 0; padding:0 16px; }
   .back a { color:var(--blue); font-size:13px; cursor:pointer; text-decoration:none; }
   .wrap { max-width:1000px; margin:10px auto; padding:0 16px; display:grid; grid-template-columns:1.4fr 1fr; gap:18px; align-items:start; }
@@ -63,47 +63,47 @@
 </head>
 <body>
 <header>
-  <h1>みまわり自作ドローン</h1><span class="badge">モック（張りぼて）</span>
-  <span class="conn">接続先：ArduPilot SITL … <b>● 接続中（デモ）</b></span>
+  <h1>DIY Patrol Drone</h1><span class="badge">STATIC MOCKUP</span>
+  <span class="conn">Target: ArduPilot SITL … <b>● Connected (demo)</b></span>
 </header>
 
-<!-- ========== 管理画面（ダッシュボード）＝入口 ========== -->
+<!-- ========== Dashboard ========== -->
 <div class="view active" id="view-dashboard">
   <div class="dash">
-    <div class="top"><h2>みまわり一覧</h2><p>登録したみまわりを実行・管理できます</p></div>
+    <div class="top"><h2>Saved patrols</h2><p>Run and manage your saved patrols</p></div>
     <div class="grid">
       <div class="scen">
-        <span class="type">外周巡回</span><h3>名古屋城 外周みまわり</h3>
-        <p class="place">名古屋市中区 / 一辺160m・高さ25m</p>
-        <p class="status ok">前回：✅ 正常完了</p>
-        <button onclick="openPlanner('名古屋城')">▶ 実行</button>
+        <span class="type">Perimeter patrol</span><h3>Nagoya Castle perimeter</h3>
+        <p class="place">Naka Ward, Nagoya / 160 m side, 25 m altitude</p>
+        <p class="status ok">Last run: ✅ Completed</p>
+        <button onclick="openPlanner('Nagoya Castle')">▶ Run</button>
       </div>
       <div class="scen">
-        <span class="type">外周巡回</span><h3>みどり農園 みまわり</h3>
-        <p class="place">郊外の農地 / 毎朝の見回り</p>
-        <p class="status ok">前回：✅ 正常完了</p>
-        <button onclick="openPlanner('みどり農園')">▶ 実行</button>
+        <span class="type">Perimeter patrol</span><h3>Green Farm patrol</h3>
+        <p class="place">Rural farmland / Morning patrol</p>
+        <p class="status ok">Last run: ✅ Completed</p>
+        <button onclick="openPlanner('Green Farm')">▶ Run</button>
       </div>
       <div class="scen">
-        <span class="type">敷地チェック</span><h3>△△工場 敷地チェック</h3>
-        <p class="place">工場外周 / 週次点検</p>
-        <p class="status none">未実行</p>
-        <button onclick="openPlanner('△△工場')">▶ 実行</button>
+        <span class="type">Site check</span><h3>Example Factory site check</h3>
+        <p class="place">Factory perimeter / Weekly inspection</p>
+        <p class="status none">Not run yet</p>
+        <button onclick="openPlanner('Example Factory')">▶ Run</button>
       </div>
       <div class="scen new" onclick="openPlanner('')">
-        <div class="plus">＋</div><div>新しいみまわりを作る</div>
+        <div class="plus">＋</div><div>Create a new patrol</div>
       </div>
     </div>
-    <p class="legend">シナリオの種類（今後）：外周巡回 ／ 塗りつぶし調査（近日）／ 地点めぐり（近日）。用途ごとに増やせます。</p>
+    <p class="legend">Planned scenarios: perimeter patrol / area survey (coming soon) / point-to-point route (coming soon).</p>
   </div>
 </div>
 
-<!-- ========== プランナー（地図＋ウィザード） ========== -->
+<!-- ========== Planner (map + wizard) ========== -->
 <div class="view" id="view-planner">
-  <div class="back"><a onclick="openDashboard()">← みまわり一覧に戻る</a></div>
+  <div class="back"><a onclick="openDashboard()">← Back to saved patrols</a></div>
   <div class="wrap">
     <div class="card maparea">
-      <div class="maptag" id="maptag">地図</div>
+      <div class="maptag" id="maptag">Map</div>
       <svg viewBox="0 0 600 380">
         <rect width="600" height="380" fill="#e8f0e8"/>
         <path d="M0 95 H600 M0 190 H600 M0 285 H600 M120 0 V380 M300 0 V380 M470 0 V380" stroke="#cddacd" stroke-width="2"/>
@@ -113,65 +113,65 @@
       </svg>
     </div>
     <div class="card panel">
-      <!-- 1 住所 -->
+      <!-- 1 Address -->
       <div class="screen active" id="s1">
-        <h2>① 見回る場所を探す</h2><p class="sub">住所や地名を入れるだけ。</p>
-        <label>どこを見回りますか？</label>
-        <input id="addr" type="text" value="名古屋城" placeholder="住所や地名">
-        <button class="btn" onclick="go(2)">この場所を探す</button>
-        <p class="note">例）「名古屋城」「〇〇農園」「△△工場」</p>
+        <h2>① Find the patrol area</h2><p class="sub">Just enter an address or place name.</p>
+        <label>Where should the drone patrol?</label>
+        <input id="addr" type="text" value="Nagoya Castle" placeholder="Address or place name">
+        <button class="btn" onclick="go(2)">Find this place</button>
+        <p class="note">Examples: Nagoya Castle, Green Farm, Example Factory</p>
         <div class="steps"><i class="dot on"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div>
       </div>
-      <!-- 2 ルート作成 -->
+      <!-- 2 Route planning -->
       <div class="screen" id="s2">
-        <h2>② 巡回ルートを作る</h2><p class="sub">形とサイズを決めます。地図に反映されます。</p>
-        <label>ルートの形</label>
-        <div class="seg"><button class="on">四角</button><button disabled>多角形をなぞる（近日）</button></div>
-        <label style="display:block; margin-top:14px;">大きさ（一辺）：<b id="sizeval">160</b> m</label>
+        <h2>② Plan the patrol route</h2><p class="sub">Choose a shape and size; the map updates as you go.</p>
+        <label>Route shape</label>
+        <div class="seg"><button class="on">Square</button><button disabled>Draw a polygon (coming soon)</button></div>
+        <label style="display:block; margin-top:14px;">Size (one side): <b id="sizeval">160</b> m</label>
         <input id="size" type="range" min="60" max="260" value="160" oninput="resize()">
-        <label style="display:block; margin-top:10px;">高さ：<b id="altval">25</b> m</label>
+        <label style="display:block; margin-top:10px;">Altitude: <b id="altval">25</b> m</label>
         <input id="alt" type="range" min="10" max="60" value="25" oninput="document.getElementById('altval').textContent=this.value">
-        <button class="btn green" onclick="go(3)">このルートで確定</button>
-        <button class="btn ghost" onclick="go(1)">場所を変える</button>
-        <p class="note">今は四角のみ。将来は地図をなぞって畑の形そのままに。</p>
+        <button class="btn green" onclick="go(3)">Use this route</button>
+        <button class="btn ghost" onclick="go(1)">Change location</button>
+        <p class="note">Only squares are available in this mockup. A future version can follow a field boundary.</p>
         <div class="steps"><i class="dot on"></i><i class="dot on"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div>
       </div>
-      <!-- 3 飛行前チェック -->
+      <!-- 3 Preflight check -->
       <div class="screen" id="s3">
-        <h2>③ 飛ばす前の安全チェック</h2><p class="sub">無理な計画は、飛ばす前に止めます。</p>
-        <div class="check"><span class="i">✓</span> 電池は足ります（往復に十分）</div>
-        <div class="check"><span class="i">✓</span> 範囲は広すぎません</div>
-        <div class="check"><span class="i">✓</span> 高さは安全な範囲です</div>
-        <button class="btn green" onclick="go(4)">安全確認OK・次へ</button>
-        <p class="note">※ 判定ロジックは未実装（張りぼて）。ここが安全機能の芯。</p>
+        <h2>③ Safety check before flight</h2><p class="sub">Unsafe plans are stopped before takeoff.</p>
+        <div class="check"><span class="i">✓</span> Enough battery for the return trip</div>
+        <div class="check"><span class="i">✓</span> The area is not too large</div>
+        <div class="check"><span class="i">✓</span> The altitude is within the safe range</div>
+        <button class="btn green" onclick="go(4)">Checks passed — continue</button>
+        <p class="note">The checks are static in this mockup. They are the heart of the safety design.</p>
         <div class="steps"><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div>
       </div>
-      <!-- 4 実行 -->
+      <!-- 4 Run -->
       <div class="screen" id="s4">
-        <h2>④ 実行</h2><p class="sub">ボタンひとつで、みまわり開始。</p>
-        <button class="btn big green" onclick="go(5)">▶ みまわりを開始</button>
-        <button class="btn ghost" onclick="go(2)">ルートを見直す</button>
-        <p class="note">裏でArduPilotにミッションを送り、AUTOで飛行します。</p>
+        <h2>④ Run</h2><p class="sub">Start the patrol with one button.</p>
+        <button class="btn big green" onclick="go(5)">▶ Start patrol</button>
+        <button class="btn ghost" onclick="go(2)">Review route</button>
+        <p class="note">The app sends the mission to ArduPilot and flies it in AUTO.</p>
         <div class="steps"><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot"></i><i class="dot"></i></div>
       </div>
-      <!-- 5 飛行中 -->
+      <!-- 5 In flight -->
       <div class="screen" id="s5">
-        <h2>⑤ みまわり中…</h2>
+        <h2>⑤ Patrolling...</h2>
         <div class="prog"><div></div></div>
-        <p style="font-size:15px; margin:4px 0;">巡回中 <b>3 / 4</b> 地点</p>
-        <div class="chips"><span class="chip">姿勢OK</span><span class="chip">範囲内</span><span class="chip note">※監視は張りぼて</span></div>
-        <button class="btn" onclick="go(6)">（デモ）完了へ</button>
+        <p style="font-size:15px; margin:4px 0;">Patrol point <b>3 / 4</b></p>
+        <div class="chips"><span class="chip">Attitude OK</span><span class="chip">Inside safe area</span><span class="chip note">Static mock data</span></div>
+        <button class="btn" onclick="go(6)">Finish demo</button>
         <div class="steps"><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot"></i></div>
       </div>
-      <!-- 6 完了 -->
+      <!-- 6 Complete -->
       <div class="screen" id="s6">
-        <div class="done"><div class="big">✅</div><h2>みまわり完了</h2><p class="sub">ドローンは無事に戻りました。</p></div>
-        <button class="btn green" onclick="openDashboard()">一覧に戻る</button>
+        <div class="done"><div class="big">✅</div><h2>Patrol complete</h2><p class="sub">The drone returned safely.</p></div>
+        <button class="btn green" onclick="openDashboard()">Back to saved patrols</button>
         <div class="steps"><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i></div>
       </div>
     </div>
   </div>
-  <p class="archnote">構成（デモ）：ブラウザ（このUI）でルートを指定 → 裏側でArduPilot(SITL)にMAVLinkで接続してミッションを実行。※フライトコード側も最適化・拡張していく。</p>
+  <p class="archnote">Demo architecture: choose a route in this browser UI, connect to ArduPilot SITL over MAVLink, and run the mission. Flight-code improvements are planned.</p>
 </div>
 
 <script>
@@ -185,21 +185,21 @@
     document.getElementById('view-dashboard').classList.remove('active');
     document.getElementById('view-planner').classList.add('active');
     if(addr) document.getElementById('addr').value=addr;
-    // 常に最初の画面(住所)から
+    // Always start from the address screen.
     document.getElementById('s'+cur).classList.remove('active'); cur=1;
     document.getElementById('s1').classList.add('active');
-    // 地図リセット
+    // Reset the map.
     document.getElementById('pin').setAttribute('visibility','hidden');
     document.getElementById('pinlabel').setAttribute('visibility','hidden');
     document.getElementById('route').setAttribute('visibility','hidden');
-    document.getElementById('maptag').textContent='地図';
+    document.getElementById('maptag').textContent='Map';
     window.scrollTo(0,0);
   }
   function showPin(){
     const a=(document.getElementById('addr').value||'').trim();
     document.getElementById('pin').setAttribute('visibility','visible');
-    const t=document.getElementById('pinlabel'); t.setAttribute('visibility','visible'); t.textContent=a||'指定地点';
-    document.getElementById('maptag').textContent=a||'地図';
+    const t=document.getElementById('pinlabel'); t.setAttribute('visibility','visible'); t.textContent=a||'Selected location';
+    document.getElementById('maptag').textContent=a||'Map';
   }
   function showRoute(){ document.getElementById('route').setAttribute('visibility','visible'); resize(); }
   function resize(){

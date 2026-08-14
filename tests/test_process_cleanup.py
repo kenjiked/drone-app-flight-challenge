@@ -32,11 +32,11 @@ class ProcessCleanupTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_launch_refuses_occupied_port_without_starting_process(self):
-        # CI sandboxではlisten socket自体が禁止されるため、占有判定の境界をfake化する。
-        # launch_sitlが占有時にPopenへ進まないことが、このテストの安全上の契約。
+        # CI sandboxes may forbid listening sockets, so fake the port-occupancy boundary.
+        # Safety contract: launch_sitl must not reach Popen when the port is occupied.
         with mock.patch.object(plan_and_fly, "_port_is_open", return_value=True), \
              mock.patch.object(plan_and_fly.subprocess, "Popen") as popen:
-            with self.assertRaisesRegex(RuntimeError, "使用中"):
+            with self.assertRaisesRegex(RuntimeError, "in use"):
                 plan_and_fly.launch_sitl(35, 139)
             popen.assert_not_called()
 

@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""みまわり自作ドローン — Webバックエンド(標準ライブラリのみ)。
+"""DIY Patrol Drone web backend, using only the Python standard library.
 
-ブラウザUI(ui/app.html)とArduPilot(SITL)を繋ぐHTTPサーバ。
-Flask等の追加依存は使わず、Python標準の http.server で動かす(オフライン・簡単)。
+An HTTP server connecting the browser UI (ui/app.html) to ArduPilot SITL.
+It uses Python's http.server instead of dependencies such as Flask, keeping the
+demo simple and usable offline.
 
-提供するもの:
-  GET  /                → ui/app.html を配信
-  GET  /api/status      → 現在の飛行状態(実テレメトリ)を JSON で返す
-  POST /api/geocode     → {address} → {lat,lon,source}          (①場所を探す)
-  POST /api/precheck    → {side,alt} → 安全チェック結果          (③飛ばす前チェック)
-  POST /api/start       → {address,lat,lon,side,alt,connect?} 巡回開始 (④実行)
-  POST /api/stop        → 帰還させて停止
+Endpoints:
+  GET  /                -> serve ui/app.html
+  GET  /api/status      -> return live flight state as JSON
+  POST /api/geocode     -> {address} -> {lat,lon,source} (1: find location)
+  POST /api/precheck    -> {side,alt} -> safety results (3: preflight check)
+  POST /api/start       -> {address,lat,lon,side,alt,connect?} start patrol (4)
+  POST /api/stop        -> request RTL and stop
 
-使い方:
-  python3 src/server.py                 # http://127.0.0.1:8000 を開く
-  DRONE_CONNECT=tcp:127.0.0.1:5760 python3 src/server.py   # 起動済みSITLに接続
+Usage:
+  python3 src/server.py                 # Open http://127.0.0.1:8000
+  DRONE_CONNECT=tcp:127.0.0.1:5760 python3 src/server.py   # Connect to running SITL
 
-デモの流れ:
-  ブラウザで住所入力 → 裏でSITLを起動/接続 → AUTOで巡回 → 画面に実データを表示。
+Demo flow:
+  Enter address in browser -> launch/connect SITL -> patrol in AUTO -> show live data.
 """
 from __future__ import print_function
 
@@ -27,13 +28,13 @@ import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-# src/ 内の自作モジュールを import できるようにする
+# Make project modules under src importable.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from flight_service import manager, DEFAULT_SIDE_M, DEFAULT_ALT_M  # noqa: E402
 
 HOST = os.environ.get("DRONE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("DRONE_PORT", "8000"))
-# 指定があれば、起動済みSITLに接続する(自動起動しない)。プレゼンで --map を見せたい時に。
+# If set, connect to existing SITL instead of launching it (useful with --map).
 FORCE_CONNECT = os.environ.get("DRONE_CONNECT")
 
 UI_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui")
@@ -41,7 +42,7 @@ UI_FILE = os.path.join(UI_DIR, "app.html")
 
 
 class Handler(BaseHTTPRequestHandler):
-    # ログを静かに(必要なら消す)
+    # Keep request logging quiet; remove this override for default logging.
     def log_message(self, fmt, *args):
         sys.stderr.write("  %s - %s\n" % (self.address_string(), fmt % args))
 
@@ -98,7 +99,7 @@ class Handler(BaseHTTPRequestHandler):
                 data = self._read_json()
                 addr = (data.get("address") or "").strip()
                 if not addr:
-                    return self._send_json({"error": "住所が空です"}, 400)
+                    return self._send_json({"error": "Address is empty"}, 400)
                 self._send_json(manager.geocode(addr))
 
             elif self.path == "/api/precheck":
@@ -135,17 +136,17 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     server = ThreadingHTTPServer((HOST, PORT), Handler)
-    mode = ("起動済みSITLに接続 (%s)" % FORCE_CONNECT) if FORCE_CONNECT else "SITLを自動起動"
+    mode = ("Connect to running SITL (%s)" % FORCE_CONNECT) if FORCE_CONNECT else "Launch SITL automatically"
     print("=" * 56)
-    print(" みまわり自作ドローン — Webサーバ起動")
+    print(" DIY Patrol Drone — web server started")
     print("  URL   : http://%s:%d" % (HOST, PORT))
-    print("  動作  : %s" % mode)
-    print("  停止  : Ctrl+C")
+    print("  Mode   : %s" % mode)
+    print("  Stop   : Ctrl+C")
     print("=" * 56)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\n停止します…")
+        print("\nStopping...")
     finally:
         try:
             manager.stop()

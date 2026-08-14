@@ -57,7 +57,7 @@ class SafetyParameterTests(unittest.TestCase, EnvMixin):
         return manager, vehicle
 
     def test_required_failure_blocks_before_arm(self):
-        with self.assertRaisesRegex(RuntimeError, "アームしません"):
+        with self.assertRaisesRegex(RuntimeError, "will not arm"):
             self.invoke({"FENCE_ENABLE"})
 
     def test_required_failure_only_continues_when_degraded(self):

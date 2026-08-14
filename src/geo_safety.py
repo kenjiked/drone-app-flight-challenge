@@ -1,107 +1,108 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""地図・法令ベースのルート安全性評価（オフライン・依存ライブラリ無し）。
+"""Offline, dependency-free route safety checks based on maps and regulations.
 
-precheck から使う「本物の」判定ロジックを集約する:
-  - フェンス整合 (A): 巡回範囲の角が機体ジオフェンス内か（外部データ不要）
-  - 空港・空域近接 (B): 同梱した主要空港座標との最寄り距離（haversine）
-  - 飛行禁止ゾーン (D): 同梱したサンプル禁止ポリゴンに掛かるか（点in多角形）
+Collects the real checks used by precheck:
+  - Fence compatibility (A): patrol corners fit within the vehicle geofence.
+  - Airport/airspace proximity (B): Haversine distance to bundled major airports.
+  - No-fly zones (D): intersection with bundled sample restricted polygons.
 
-データは「デモに十分な最小の同梱データ」。建物高さ・地形AGLは重いデータが要るため対象外。
-設計: docs/safety-design.md §8。
+The bundled dataset is intentionally minimal but adequate for the demo. Building
+height and terrain AGL are excluded because they require substantial datasets.
+See docs/safety-design.md section 8.
 """
 from __future__ import print_function
 
 import math
 
-# 機体側 safety/patrol_safety.parm と対応させる（Lua は FENCE_RADIUS*0.9 で一歩手前）
+# Match safety/patrol_safety.parm; Lua intervenes early at FENCE_RADIUS * 0.9.
 FENCE_RADIUS_M = 150.0
 FENCE_FRAC = 0.9
 
-# 空港近接の警告しきい値[m]（デモ用の proxy。実運用は空域区分で厳密化）
+# Airport proximity warning threshold [m], a demo proxy for real airspace classes.
 AIRPORT_WARN_M = 5000.0
 
-# --- 主要空港（名称, 緯度, 経度）。デモに十分な範囲の最小セット ---
+# --- Major airports (name, latitude, longitude); minimal demo dataset ---
 AIRPORTS = [
-    ("東京/羽田", 35.5494, 139.7798),
-    ("成田", 35.7720, 140.3929),
-    ("中部/セントレア", 34.8584, 136.8054),
-    ("県営名古屋(小牧)", 35.2549, 136.9243),
-    ("大阪/伊丹", 34.7855, 135.4382),
-    ("関西", 34.4273, 135.2440),
-    ("神戸", 34.6328, 135.2238),
-    ("新千歳", 42.7752, 141.6923),
-    ("福岡", 33.5859, 130.4506),
-    ("那覇", 26.1958, 127.6459),
-    ("仙台", 38.1397, 140.9169),
-    ("広島", 34.4361, 132.9196),
-    ("鹿児島", 31.8034, 130.7194),
-    ("高松", 34.2142, 134.0156),
-    ("熊本", 32.8373, 130.8551),
+    ("Tokyo Haneda", 35.5494, 139.7798),
+    ("Narita", 35.7720, 140.3929),
+    ("Chubu Centrair", 34.8584, 136.8054),
+    ("Nagoya Komaki", 35.2549, 136.9243),
+    ("Osaka Itami", 34.7855, 135.4382),
+    ("Kansai", 34.4273, 135.2440),
+    ("Kobe", 34.6328, 135.2238),
+    ("New Chitose", 42.7752, 141.6923),
+    ("Fukuoka", 33.5859, 130.4506),
+    ("Naha", 26.1958, 127.6459),
+    ("Sendai", 38.1397, 140.9169),
+    ("Hiroshima", 34.4361, 132.9196),
+    ("Kagoshima", 31.8034, 130.7194),
+    ("Takamatsu", 34.2142, 134.0156),
+    ("Kumamoto", 32.8373, 130.8551),
 ]
 
-# 鉄道近接の警告しきい値[m]（真上〜近接は墜落時に重大。線路からの水平距離）
+# Railway proximity warning [m]; horizontal distance matters for crash risk.
 RAIL_WARN_M = 60.0
 
-# 送電線近接の警告しきい値[m]（接触・電磁干渉）
+# Power-line proximity warning [m] for contact and electromagnetic interference.
 POWER_WARN_M = 60.0
 
-# 人が集まる施設（学校・病院など）近接の警告しきい値[m]（第三者上空を避ける）
+# Proximity warning [m] for schools, hospitals, and other populated facilities.
 CROWD_WARN_M = 100.0
 
-# 目視で機体を確認しづらくなる距離の目安[m]（操縦位置=ホームから）
+# Approximate distance [m] beyond which VLOS from home becomes difficult.
 VLOS_WARN_M = 200.0
 
-# 文化財・重要施設（城・御所・軍事施設等）近接の警告しきい値[m]（敷地内=0mも検出）
+# Proximity warning [m] for heritage and sensitive sites; inside a site is 0 m.
 CULTURE_WARN_M = 50.0
 
-# 天候の警告しきい値（風[m/s]・突風[m/s]・降水[mm]）
+# Weather warning thresholds: wind [m/s], gust [m/s], precipitation [mm].
 WIND_WARN_MS = 5.0
 GUST_WARN_MS = 10.0
 
-# amenity 種別の日本語名（名称タグが無い施設向け）
-AMENITY_JA = {"school": "学校", "kindergarten": "幼稚園・保育園",
-              "hospital": "病院", "college": "大学・専門学校", "university": "大学"}
+# English amenity labels used when an OSM element has no name tag.
+AMENITY_NAMES = {"school": "school", "kindergarten": "kindergarten or nursery",
+                 "hospital": "hospital", "college": "college", "university": "university"}
 
-# --- 注意ゾーン（サンプル・デモ用）。[名称, 種別, [[lat,lon],...]] の多角形 ---
-# 種別: "重要施設"(皇居・国会等) / "文化財"(城・寺社等)。飛行が制限・要配慮な代表例。
-# ※データは "例示" 止まり。実運用は国土地理院DID・文化財GIS等の公式データに差し替える。
+# --- Sample caution-zone polygons: [name, category, [[lat,lon],...]] ---
+# Categories cover sensitive sites and cultural heritage where flight may be restricted.
+# These are examples only; production must use official DID and heritage GIS data.
 CAUTION_ZONES = [
-    ("皇居", "重要施設", [
+    ("Imperial Palace", "sensitive site", [
         [35.6905, 139.7440], [35.6905, 139.7590],
         [35.6790, 139.7590], [35.6790, 139.7440],
     ]),
-    ("国会議事堂", "重要施設", [
+    ("National Diet Building", "sensitive site", [
         [35.6790, 139.7420], [35.6790, 139.7490],
         [35.6730, 139.7490], [35.6730, 139.7420],
     ]),
-    # 名古屋城（デモ既定地点＝文化財）。ジオコード結果の揺れを吸収するため広めに取る。
-    ("名古屋城", "文化財", [
+    # Nagoya Castle is the default demo heritage site; use a broad polygon for geocoder variance.
+    ("Nagoya Castle", "cultural heritage", [
         [35.1880, 136.8970], [35.1880, 136.9080],
         [35.1780, 136.9080], [35.1780, 136.8970],
     ]),
-    ("二条城", "文化財", [
+    ("Nijo Castle", "cultural heritage", [
         [35.0155, 135.7470], [35.0155, 135.7520],
         [35.0125, 135.7520], [35.0125, 135.7470],
     ]),
 ]
-# 後方互換（旧名で参照するコード向け）
+# Backward-compatible alias for code using the former name.
 NOFLY_ZONES = [(n, poly) for (n, _kind, poly) in CAUTION_ZONES]
 
-# --- 鉄道路線（サンプル・近似の折れ線）。[名称, [[lat,lon],...]] ---
-# 「電車の上」を飛ばない/近づかないための近接判定に使う。※データは例示。
+# --- Approximate sample railway polylines: [name, [[lat,lon],...]] ---
+# Used to avoid flight over or close to trains; example data only.
 RAILWAYS = [
-    ("JR山手線/東京〜有楽町(例)", [
+    ("JR Yamanote Line, Tokyo–Yurakucho (sample)", [
         [35.6812, 139.7671], [35.6750, 139.7636], [35.6699, 139.7630],
     ]),
-    ("JR中央本線/名古屋〜金山(例)", [
+    ("JR Chuo Main Line, Nagoya–Kanayama (sample)", [
         [35.1706, 136.8816], [35.1580, 136.8880], [35.1430, 136.8990],
     ]),
 ]
 
 
 def haversine_m(lat1, lon1, lat2, lon2):
-    """2点間の地表距離[m]。"""
+    """Return surface distance between two points in meters."""
     R = 6371000.0
     p1, p2 = math.radians(lat1), math.radians(lat2)
     dp = math.radians(lat2 - lat1)
@@ -111,8 +112,10 @@ def haversine_m(lat1, lon1, lat2, lon2):
 
 
 def square_corners(lat, lon, side_m):
-    """中心(lat,lon)・一辺 side_m の四角の4角 [[lat,lon],...]。
-    patrol_spine の build_patrol_mission と同じ順序・同式（半辺=side/2）。"""
+    """Return four corners for a side_m square centered at lat/lon.
+
+    Uses the same order and formula as patrol_spine.build_patrol_mission.
+    """
     h = side_m / 2.0
     R = 6378137.0
 
@@ -125,32 +128,33 @@ def square_corners(lat, lon, side_m):
 
 
 def corner_distance_m(side_m):
-    """四角の角＝中心からの最遠距離[m]（= 半辺*√2）。"""
+    """Return center-to-corner distance in meters (half-side * sqrt(2))."""
     return (side_m / 2.0) * math.sqrt(2.0)
 
 
 def fence_limit_m():
-    """旧・固定しきい値[m]（FENCE_RADIUS 150×0.9=135）。デモ用 parm/Lua の初期値に対応。
-    計画チェックでは safe_return_limit_m()（理由のある導出値）を使うこと。"""
+    """Return the legacy fixed threshold: FENCE_RADIUS 150 * 0.9 = 135 m.
+
+    This matches initial demo parm/Lua values. Planning must use the derived
+    safe_return_limit_m() instead.
+    """
     return FENCE_RADIUS_M * FENCE_FRAC
 
 
 def safe_return_limit_m(endurance_s, cruise_mps, reserve_frac=0.4):
-    """『安全に戻れる目安』[m] — 固定値ではなく、理由のある値から導出する。
+    """Derive the safe-return guideline in meters instead of using a fixed value.
 
-    - 目視:  VLOS_WARN_M(200m)。操縦位置から機体を見失わない距離。
-    - 電池:  予備電力（reserve_frac=電池チェックで必ず残す40%）だけで、
-             最遠点からでも帰還できる距離（= endurance × reserve × cruise）。
-    の**小さい方**に FENCE_FRAC(0.9) を掛けて、ひと呼吸の余裕を持たせる
-    （自作Lua監視が硬いフェンスの一歩手前で優しくRTLする設計と同じ係数）。
-    既定値では min(200, 720s×0.4×5m/s=1440) × 0.9 = 180m。
+    Take the smaller of the VLOS guideline (200 m) and the distance the reserve
+    battery alone can cover from the farthest point (endurance * reserve * cruise),
+    then multiply by FENCE_FRAC (0.9) for margin. This matches the Lua monitor's
+    early RTL before the hard fence. Defaults yield min(200, 720*0.4*5) * 0.9 = 180 m.
     """
     batt_return_m = float(endurance_s) * float(reserve_frac) * float(cruise_mps)
     return min(VLOS_WARN_M, batt_return_m) * FENCE_FRAC
 
 
 def nearest_airport(lat, lon):
-    """(名称, 距離m) の最寄り空港。データが無ければ None。"""
+    """Return the nearest airport as (name, distance_m), or None."""
     best = None
     for name, alat, alon in AIRPORTS:
         d = haversine_m(lat, lon, alat, alon)
@@ -160,7 +164,7 @@ def nearest_airport(lat, lon):
 
 
 def _point_in_polygon(lat, lon, poly):
-    """レイキャスティングで点が多角形内か。poly=[[lat,lon],...]。"""
+    """Test whether a point is inside poly=[[lat,lon],...] by ray casting."""
     inside = False
     n = len(poly)
     j = n - 1
@@ -175,7 +179,7 @@ def _point_in_polygon(lat, lon, poly):
 
 
 def zones_hit(points):
-    """ルート多角形が接触・横断・包含する注意ゾーンの一覧。"""
+    """Return caution zones touched, crossed, or contained by the route polygon."""
     def orient(a, b, c):
         return (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1])
 
@@ -210,7 +214,7 @@ def zones_hit(points):
 
 
 def _segment_distance_m(plat, plon, alat, alon, blat, blon):
-    """点P(plat,plon) と線分AB の最短水平距離[m]。P周りの局所平面へ投影して計算。"""
+    """Return shortest horizontal distance from P to segment AB in meters."""
     latref = math.radians(plat)
 
     def xy(lat, lon):
@@ -219,19 +223,19 @@ def _segment_distance_m(plat, plon, alat, alon, blat, blon):
         return x, y
 
     ax, ay = xy(alat, alon)
-    bx, by = xy(blat, blon)   # P は原点(0,0)
+    bx, by = xy(blat, blon)   # P is the origin (0,0).
     dx, dy = bx - ax, by - ay
     seg2 = dx * dx + dy * dy
     if seg2 == 0.0:
         return math.hypot(ax, ay)
-    t = -(ax * dx + ay * dy) / seg2      # 原点(P)の AB 上への射影パラメータ
+    t = -(ax * dx + ay * dy) / seg2      # Projection parameter for P onto AB.
     t = max(0.0, min(1.0, t))
     cx, cy = ax + t * dx, ay + t * dy
     return math.hypot(cx, cy)
 
 
 def railway_near(points):
-    """points([[lat,lon],...]) が最も近い鉄道までの (名称, 距離m)。同梱サンプルのみ。線路が無ければ None。"""
+    """Return nearest bundled railway as (name, distance_m), or None."""
     best = None
     for name, line in RAILWAYS:
         for i in range(len(line) - 1):
@@ -244,7 +248,7 @@ def railway_near(points):
 
 
 def _min_dist_to_line(points, line):
-    """points と折れ線 line の最短距離[m]。"""
+    """Return shortest distance in meters between points and polyline line."""
     best = None
     for i in range(len(line) - 1):
         a, b = line[i], line[i + 1]
@@ -256,14 +260,17 @@ def _min_dist_to_line(points, line):
 
 
 def railway_near_online(points, center_lat, center_lon, radius_m, timeout=8):
-    """OpenStreetMap(Overpass)で実際の鉄道を取得し、points からの最短 (名称, 距離m) を返す。
-    半径内に鉄道が無ければ None(=安全)。取得失敗時は例外を送出（呼び側でサンプルにフォールバック）。"""
+    """Fetch railways from OSM Overpass and return nearest (name, distance_m).
+
+    Return None when no railway is within the radius. Raise on fetch failure so
+    the caller can fall back to bundled samples.
+    """
     import json as _json
     import urllib.request as _req
     import urllib.parse as _parse
 
     r = max(200, int(radius_m))
-    # 地上路線のみ（地下鉄subwayは上空リスクが低いので除外）。tunnel=yes も後段で除外。
+    # Surface rail only; exclude subways and later exclude tunnel=yes.
     query = (
         "[out:json][timeout:%d];"
         '(way["railway"~"^(rail|light_rail|tram|monorail|narrow_gauge)$"]'
@@ -282,22 +289,24 @@ def railway_near_online(points, center_lat, center_lon, radius_m, timeout=8):
             continue
         tags0 = el.get("tags", {})
         if tags0.get("tunnel") in ("yes", "building_passage") or tags0.get("location") == "underground":
-            continue   # 地下・トンネルは上空リスクが低いので除外
+            continue   # Underground/tunnel rail has little overhead-flight risk.
         line = [[g["lat"], g["lon"]] for g in geom]
         d = _min_dist_to_line(points, line)
         if d is None:
             continue
         tags = el.get("tags", {})
-        name = tags.get("name") or tags.get("railway") or "鉄道"
+        name = tags.get("name") or tags.get("railway") or "railway"
         if best is None or d < best[1]:
             best = (name, d)
-    return best   # None なら半径内に鉄道なし
+    return best   # None means no railway within the radius.
 
 
 def osm_hazards_near(points, center_lat, center_lon, radius_m, timeout=8):
-    """1回の Overpass 照会で 鉄道・送電線・人が集まる施設(学校/病院等) を取得し、
-    カテゴリごとの最短 (名称, 距離m) を dict で返す（無いカテゴリはキー無し）。
-    地下鉄・トンネルは上空リスクが低いので除外。取得失敗時は例外（呼び側でフォールバック）。"""
+    """Fetch rail, power lines, and populated facilities in one Overpass query.
+
+    Return the nearest (name, distance_m) per category, omitting absent categories.
+    Exclude subways/tunnels. Raise on failure so the caller can use fallback data.
+    """
     import json as _json
     import urllib.request as _req
     import urllib.parse as _parse
@@ -305,7 +314,7 @@ def osm_hazards_near(points, center_lat, center_lon, radius_m, timeout=8):
     r = max(200, int(radius_m))
     around = "(around:%d,%f,%f)" % (r, center_lat, center_lon)
     amen = '"amenity"~"^(school|kindergarten|hospital|college|university)$"'
-    # 文化財・重要施設: 城/御所/砦/城壁/史跡 + heritage登録 + 軍事施設（memorial=小さな石碑は除外）
+    # Heritage/sensitive sites: castles, palaces, forts, walls, archaeology, and military.
     hist = '"historic"~"^(castle|palace|fort|citywalls|city_gate|archaeological_site)$"'
     query = (
         "[out:json][timeout:%d];("
@@ -330,16 +339,16 @@ def osm_hazards_near(points, center_lat, center_lon, radius_m, timeout=8):
         if "railway" in tags:
             if tags.get("tunnel") in ("yes", "building_passage") or tags.get("location") == "underground":
                 continue
-            cat, name = "railway", (tags.get("name") or "鉄道")
+            cat, name = "railway", (tags.get("name") or "railway")
         elif "power" in tags:
-            cat, name = "power", (tags.get("name") or "送電線")
+            cat, name = "power", (tags.get("name") or "power line")
         elif "amenity" in tags:
             cat = "crowd"
-            name = tags.get("name") or AMENITY_JA.get(tags["amenity"], "施設")
+            name = tags.get("name") or AMENITY_NAMES.get(tags["amenity"], "facility")
         elif "military" in tags or tags.get("landuse") == "military":
-            cat, name = "culture", "重要施設:" + (tags.get("name") or "軍事施設")
+            cat, name = "culture", "sensitive site: " + (tags.get("name") or "military site")
         elif "historic" in tags or "heritage" in tags:
-            cat, name = "culture", "文化財:" + (tags.get("name") or "史跡・文化財")
+            cat, name = "culture", "cultural heritage: " + (tags.get("name") or "historic site")
         else:
             continue
 
@@ -353,7 +362,7 @@ def osm_hazards_near(points, center_lat, center_lon, radius_m, timeout=8):
 
 
 def _line_distance_m(points, line):
-    """折れ線までの最短距離[m]。閉じた輪郭(敷地など)で点が内側なら 0（真上にいる扱い）。"""
+    """Return distance to a polyline; return 0 inside a closed site boundary."""
     d = _min_dist_to_line(points, line)
     if len(line) >= 4 and line[0] == line[-1]:
         if any(_point_in_polygon(p[0], p[1], line) for p in points):
@@ -362,7 +371,7 @@ def _line_distance_m(points, line):
 
 
 def _element_distance_m(points, el):
-    """OSM要素(node/way/relation)と points の最短距離[m]。敷地内は 0。"""
+    """Return shortest distance from points to an OSM node/way/relation; 0 inside."""
     t = el.get("type")
     if t == "node":
         return min(haversine_m(p[0], p[1], el["lat"], el["lon"]) for p in points)
@@ -385,8 +394,10 @@ def _element_distance_m(points, el):
 
 
 def daylight_status(lat, lon, duration_s):
-    """いま飛んで日中(日の出〜日の入)に収まるかの目安（誤差±15分程度）。
-    返り値: {ok, sunrise:'HH:MM', sunset:'HH:MM', why: None|'before'|'ends_after'}"""
+    """Estimate whether a flight now fits between sunrise and sunset (about ±15 min).
+
+    Return {ok, sunrise:'HH:MM', sunset:'HH:MM', why: None|'before'|'ends_after'}.
+    """
     import datetime as _dt
 
     now = _dt.datetime.now().astimezone()
@@ -394,12 +405,12 @@ def daylight_status(lat, lon, duration_s):
     decl = -23.44 * math.cos(math.radians(360.0 / 365.0 * (n + 10)))
     cosw = -math.tan(math.radians(lat)) * math.tan(math.radians(decl))
     cosw = max(-1.0, min(1.0, cosw))
-    w = math.degrees(math.acos(cosw))          # 半日弧[deg]
-    noon_utc_h = 12.0 - lon / 15.0             # 太陽南中(UTC時)
+    w = math.degrees(math.acos(cosw))          # Half-day arc [degrees]
+    noon_utc_h = 12.0 - lon / 15.0             # Solar noon (UTC hour)
     base = _dt.datetime(now.year, now.month, now.day, tzinfo=_dt.timezone.utc)
     sr = (base + _dt.timedelta(hours=noon_utc_h - w / 15.0)).astimezone(now.tzinfo)
     ss = (base + _dt.timedelta(hours=noon_utc_h + w / 15.0)).astimezone(now.tzinfo)
-    end = now + _dt.timedelta(seconds=float(duration_s) + 300)   # 帰還+片付けの余裕5分
+    end = now + _dt.timedelta(seconds=float(duration_s) + 300)   # Five-minute RTL/cleanup margin
 
     why = None
     if now < sr:
@@ -411,8 +422,10 @@ def daylight_status(lat, lon, duration_s):
 
 
 def weather_now(lat, lon, timeout=6):
-    """現在の天気（Open-Meteo・無料/キー不要）。{wind, gust, rain} [m/s, m/s, mm]。
-    取得失敗時は例外（呼び側で"確認できず"扱い）。"""
+    """Return current Open-Meteo weather as {wind, gust, rain} [m/s, m/s, mm].
+
+    The service is free and keyless. Raise on failure so the caller reports unknown.
+    """
     import json as _json
     import urllib.request as _req
 

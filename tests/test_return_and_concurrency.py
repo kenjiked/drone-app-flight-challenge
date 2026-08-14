@@ -46,11 +46,11 @@ class ReturnTests(unittest.TestCase):
     def test_low_altitude_does_not_count_while_armed(self):
         vehicle = ReturnVehicle(armed=True)
         vehicle.altitude = 0
-        with self.assertRaisesRegex(RuntimeError, "ディスアーム未確認"):
+        with self.assertRaisesRegex(RuntimeError, "disarm not confirmed"):
             self.run_wait(vehicle)
 
     def test_timeout_never_reports_landing_confirmation(self):
-        with self.assertRaisesRegex(RuntimeError, "着地・ディスアーム未確認"):
+        with self.assertRaisesRegex(RuntimeError, "landing/disarm not confirmed"):
             self.run_wait(ReturnVehicle(armed=True))
 
     def test_disarm_is_success(self):

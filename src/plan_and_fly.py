@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""住所を入れるだけで、その場所を巡回する —— 非エンジニア向けの1コマンド体験。
+"""Patrol a location from one address: a one-command, nontechnical workflow.
 
-中で以下を自動で行う（ユーザーは住所を言うだけ）:
-  1. 住所 → 座標           (geocode.py)
-  2. その座標をホームにSITLを起動
-  3. 接続して巡回ミッションを飛ばす (patrol_spine.py)
-  4. 片付け（SITL停止）
+The command automatically performs these steps; the user only supplies an address:
+  1. Convert the address to coordinates (geocode.py)
+  2. Launch SITL with those coordinates as home
+  3. Connect and fly the patrol mission (patrol_spine.py)
+  4. Clean up by stopping SITL
 
-使い方:
-  python3 src/plan_and_fly.py "名古屋城"
-  python3 src/plan_and_fly.py            # 住所を対話で聞く
+Usage:
+  python3 src/plan_and_fly.py "Nagoya Castle"
+  python3 src/plan_and_fly.py            # Prompt for an address
 
-注意: これはデモ用。飛行中の「姿勢OK・範囲内」表示はまだ固定文字(張りぼて)。
-      本物の安全監視(③)は次の実装で置き換える。
+Note: This is a demo. The in-flight "attitude OK / inside safe area" display is
+      still static placeholder text. A later implementation replaces it with
+      real safety monitoring (layer 3).
 """
 from __future__ import print_function
 
@@ -25,7 +26,7 @@ import sys
 import time
 import argparse
 
-# 同じ src/ 内の自作モジュールを使う（このスクリプトのある場所が import パスに入る）
+# Import project modules from src; this script's directory is on the import path.
 from geocode import geocode
 from patrol_spine import run_patrol
 from dronekit import connect
@@ -35,8 +36,8 @@ SIM_VEHICLE = os.path.join(ARDUPILOT_DIR, "Tools/autotest/sim_vehicle.py")
 CONNECT_STR = "tcp:127.0.0.1:5760"
 SIM_HOST, SIM_PORT = "127.0.0.1", 5760
 
-PATROL_SIZE_M = 40.0   # 中心から辺までの距離(m)
-PATROL_ALT_M = 15.0    # 巡回高度(m)
+PATROL_SIZE_M = 40.0   # Distance from the center to each side (m)
+PATROL_ALT_M = 15.0    # Patrol altitude (m)
 
 
 def _port_is_open(host, port):
@@ -48,15 +49,15 @@ def _port_is_open(host, port):
 
 
 def launch_sitl(lat, lon):
-    """指定座標をホームに ArduCopter SITL を起動し、プロセスを返す。"""
+    """Launch ArduCopter SITL at the specified home coordinates."""
     if _port_is_open(SIM_HOST, SIM_PORT):
-        raise RuntimeError("SITLポート%dは既に使用中です" % SIM_PORT)
+        raise RuntimeError("SITL port %d is already in use" % SIM_PORT)
     cmd = [sys.executable, SIM_VEHICLE, "-v", "ArduCopter", "--no-mavproxy",
            "--custom-location=%f,%f,0,0" % (lat, lon), "-w"]
     return subprocess.Popen(
         cmd, cwd=ARDUPILOT_DIR,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        preexec_fn=os.setsid,  # 新しいプロセスグループ = まとめて止められる
+        preexec_fn=os.setsid,  # A new process group allows clean group shutdown.
     )
 
 
@@ -72,7 +73,7 @@ def wait_for_owned_sitl(proc, host=SIM_HOST, port=SIM_PORT, timeout=90):
 
 
 def stop_sitl(proc, force_cleanup=False):
-    """SITL とその子プロセス(arducopter 等)をまとめて停止する。"""
+    """Stop SITL and child processes such as arducopter as one group."""
     if proc.poll() is None:
         try:
             os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
@@ -82,7 +83,7 @@ def stop_sitl(proc, force_cleanup=False):
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                print("警告: SITLを強制終了しましたが、終了確認がタイムアウトしました。",
+                print("Warning: forced SITL shutdown, but confirmation timed out.",
                       file=sys.stderr)
         except ProcessLookupError:
             proc.wait(timeout=1)
@@ -96,45 +97,45 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("address", nargs="*")
     parser.add_argument("--force-cleanup", action="store_true",
-                        help="明示時のみ、所有外を含む従来の広域SITL cleanupを行う")
+                        help="Explicitly run legacy broad SITL cleanup, including unowned processes")
     args = parser.parse_args()
     address = " ".join(args.address).strip()
     if not address:
         try:
-            address = input("どこを見回りますか？（住所や地名）: ").strip()
+            address = input("Where should the drone patrol? (address or place name): ").strip()
         except EOFError:
             address = ""
     if not address:
-        print("住所が入力されませんでした。")
+        print("No address was entered.")
         return 2
 
-    print("1) 住所を座標に変換します…")
+    print("1) Converting the address to coordinates...")
     lat, lon, source = geocode(address)
-    print("   「%s」→ 緯度 %.6f, 経度 %.6f （%s）" % (address, lat, lon, source))
+    print("   %s -> latitude %.6f, longitude %.6f (%s)" % (address, lat, lon, source))
 
-    print("2) その場所でシミュレータを起動します…（30秒ほどかかります）")
+    print("2) Starting the simulator at that location... (about 30 seconds)")
     try:
         sitl = launch_sitl(lat, lon)
     except RuntimeError as e:
-        print("   シミュレータを起動できません: %s" % e, file=sys.stderr)
+        print("   Could not start the simulator: %s" % e, file=sys.stderr)
         return 1
     try:
         if not wait_for_owned_sitl(sitl):
-            print("   シミュレータの起動に失敗しました。")
+            print("   Simulator startup failed.")
             return 1
-        print("   起動OK")
+        print("   Simulator ready")
 
-        print("3) 接続して巡回を開始します…")
+        print("3) Connecting and starting the patrol...")
         vehicle = connect(CONNECT_STR, wait_ready=True)
         try:
-            run_patrol(vehicle, PATROL_SIZE_M, PATROL_ALT_M)  # center未指定=現在地(=住所の場所)
+            run_patrol(vehicle, PATROL_SIZE_M, PATROL_ALT_M)  # No center means current location (the address).
         finally:
             vehicle.close()
 
-        print("4) 完了しました。お疲れさまでした。")
+        print("4) Patrol complete.")
         return 0
     finally:
-        print("   シミュレータを片付けます…")
+        print("   Shutting down the simulator...")
         stop_sitl(sitl, force_cleanup=args.force_cleanup)
 
 

@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>みまわり自作ドローン（Webアプリ）</title>
-<!-- 地図: Leaflet + OpenStreetMap（実地図をブラウザに表示） -->
+<title>DIY Patrol Drone (Web App)</title>
+<!-- Live browser map: Leaflet + OpenStreetMap -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
       integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
@@ -21,7 +21,7 @@
   header .conn b.off { color:#f87171; }
   .view { display:none; } .view.active { display:block; }
 
-  /* ---- ダッシュボード ---- */
+  /* ---- Dashboard ---- */
   .dash { max-width:1000px; margin:22px auto; padding:0 16px; }
   .dash .top { display:flex; align-items:baseline; gap:12px; margin-bottom:14px; }
   .dash h2 { margin:0; font-size:20px; } .dash .top p { color:#64748b; font-size:13px; margin:0; }
@@ -38,7 +38,7 @@
   .flybanner { display:flex; align-items:center; gap:10px; background:#ecfdf5; border:1px solid #6ee7b7; color:#065f46; border-radius:12px; padding:12px 16px; margin-bottom:16px; font-size:14px; }
   .flybanner button { margin-left:auto; padding:9px 16px; border:none; border-radius:9px; background:var(--green); color:#fff; font-weight:700; cursor:pointer; }
 
-  /* ---- プランナー（地図＋パネル） ---- */
+  /* ---- Planner (map + panel) ---- */
   .back { max-width:1000px; margin:16px auto 0; padding:0 16px; }
   .back a { color:var(--blue); font-size:13px; cursor:pointer; text-decoration:none; }
   .wrap { max-width:1000px; margin:10px auto; padding:0 16px; display:grid; grid-template-columns:1.4fr 1fr; gap:18px; align-items:start; }
@@ -71,8 +71,8 @@
   .check.evaluating .i { background:#cbd5e1; color:#fff; animation:pulse 1s ease-in-out infinite; }
   @keyframes pulse { 0%,100%{ opacity:1; } 50%{ opacity:.35; } }
   .check.pass { padding:7px 13px; }
-  .check.pass .txt small { display:none; }               /* OK項目はラベルだけのコンパクト表示 */
-  .check.pass:hover .txt small { display:block; }        /* 詳細はホバーで見られる */
+  .check.pass .txt small { display:none; }               /* Keep passed items compact. */
+  .check.pass:hover .txt small { display:block; }        /* Reveal details on hover. */
   .check.pass .i { width:18px; height:18px; font-size:11px; }
   .cksum { margin-top:6px; padding:11px 14px; border-radius:11px; background:#f0fdf4; color:#166534; font-size:14px; font-weight:700; }
   .cksum.warn { background:#fffbeb; color:#92400e; }
@@ -111,7 +111,7 @@
   .screen { display:none; flex:1; flex-direction:column; } .screen.active { display:flex; }
   .archnote { max-width:1000px; margin:8px auto 24px; padding:10px 16px; color:#64748b; font-size:12px; }
 
-  /* ---- 狭い画面（タブレット・スマホ）: 1カラムに畳む ---- */
+  /* ---- Narrow tablet/phone layout: collapse to one column ---- */
   @media (max-width: 860px){
     .wrap { grid-template-columns:1fr; }
     #map { height:300px; }
@@ -128,195 +128,195 @@
 </head>
 <body>
 <header>
-  <h1>みまわり自作ドローン</h1><span class="badge">LIVE（ArduPilot連結）</span>
-  <span class="conn">ArduPilot SITL … <b id="connState" class="off">● 未接続</b></span>
+  <h1>DIY Patrol Drone</h1><span class="badge">LIVE (ArduPilot)</span>
+  <span class="conn">ArduPilot SITL … <b id="connState" class="off">● Disconnected</b></span>
 </header>
 
-<!-- ========== 管理画面（ダッシュボード）＝入口 ========== -->
+<!-- ========== Dashboard ========== -->
 <div class="view active" id="view-dashboard">
   <div class="dash">
     <div class="flybanner" id="flyBanner" style="display:none">
-      🚁 <b>いま、みまわり飛行中です</b>
-      <button onclick="resumeFlight()">飛行画面に戻る</button>
+      🚁 <b>A patrol is in progress</b>
+      <button onclick="resumeFlight()">Return to flight view</button>
     </div>
-    <div class="top"><h2>みまわり一覧</h2><p>登録したみまわりを実行・管理できます</p></div>
+    <div class="top"><h2>Saved patrols</h2><p>Run and manage your saved patrols</p></div>
     <div class="grid">
       <div class="scen">
-        <span class="type">外周巡回</span><h3>名古屋城 外周みまわり</h3>
-        <p class="place">名古屋市中区 / 一辺160m・高さ25m</p>
-        <p class="status none">サンプル登録（実行するとLIVEで飛びます）</p>
-        <button onclick="openPlanner('名古屋城')">▶ 実行</button>
+        <span class="type">Perimeter patrol</span><h3>Nagoya Castle perimeter</h3>
+        <p class="place">Naka Ward, Nagoya / 160 m side, 25 m altitude</p>
+        <p class="status none">Sample entry (runs a live flight)</p>
+        <button onclick="openPlanner('Nagoya Castle')">▶ Run</button>
       </div>
       <div class="scen">
-        <span class="type">外周巡回</span><h3>東京駅 周辺みまわり</h3>
-        <p class="place">千代田区 / 毎朝の見回り</p>
-        <p class="status none">サンプル登録（実行するとLIVEで飛びます）</p>
-        <button onclick="openPlanner('東京駅')">▶ 実行</button>
+        <span class="type">Perimeter patrol</span><h3>Tokyo Station area</h3>
+        <p class="place">Chiyoda / Morning patrol</p>
+        <p class="status none">Sample entry (runs a live flight)</p>
+        <button onclick="openPlanner('Tokyo Station')">▶ Run</button>
       </div>
       <div class="scen">
-        <span class="type">敷地チェック</span><h3>大阪駅 敷地チェック</h3>
-        <p class="place">梅田 / 週次点検</p>
-        <p class="status none">サンプル登録（実行するとLIVEで飛びます）</p>
-        <button onclick="openPlanner('大阪駅')">▶ 実行</button>
+        <span class="type">Site check</span><h3>Osaka Station site check</h3>
+        <p class="place">Umeda / Weekly inspection</p>
+        <p class="status none">Sample entry (runs a live flight)</p>
+        <button onclick="openPlanner('Osaka Station')">▶ Run</button>
       </div>
       <div class="scen new" onclick="openPlanner('')">
-        <div class="plus">＋</div><div>新しいみまわりを作る</div>
+        <div class="plus">＋</div><div>Create a new patrol</div>
       </div>
     </div>
-    <p class="legend">カードはデモ用のサンプルです（履歴の保存は今後）。シナリオの種類：外周巡回 ／ 塗りつぶし調査（近日）／ 地点めぐり（近日）。</p>
+    <p class="legend">Cards are demo samples; saved history is planned. Scenarios: perimeter patrol / area survey (coming soon) / point-to-point route (coming soon).</p>
   </div>
 </div>
 
-<!-- ========== プランナー（地図＋ウィザード） ========== -->
+<!-- ========== Planner (map + wizard) ========== -->
 <div class="view" id="view-planner">
-  <div class="back"><a onclick="openDashboard()">← みまわり一覧に戻る</a></div>
+  <div class="back"><a onclick="openDashboard()">← Back to saved patrols</a></div>
   <div class="wrap">
     <div class="card maparea">
-      <div class="maptag" id="maptag">地図</div>
+      <div class="maptag" id="maptag">Map</div>
       <div class="coordtag" id="coordtag" style="display:none"></div>
       <div id="map"></div>
     </div>
     <div class="card panel">
-      <!-- 1 住所 -->
+      <!-- 1 Address -->
       <div class="screen active" id="s1">
-        <h2>① 見回る場所を探す</h2><p class="sub">住所や地名を入れるだけ。</p>
-        <label>どこを見回りますか？</label>
-        <input id="addr" type="text" value="名古屋城" placeholder="住所や地名">
-        <button class="btn" id="btnFind" onclick="findPlace()">この場所を探す</button>
-        <p class="note" id="findNote">例）「名古屋城」「東京駅」「大阪駅」</p>
+        <h2>① Find the patrol area</h2><p class="sub">Just enter an address or place name.</p>
+        <label>Where should the drone patrol?</label>
+        <input id="addr" type="text" value="Nagoya Castle" placeholder="Address or place name">
+        <button class="btn" id="btnFind" onclick="findPlace()">Find this place</button>
+        <p class="note" id="findNote">Examples: Nagoya Castle, Tokyo Station, Osaka Station</p>
         <div class="steps"><i class="dot on"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div>
       </div>
-      <!-- 2 ルート作成 -->
+      <!-- 2 Route planning -->
       <div class="screen" id="s2">
-        <h2>② みまわりルートを作る</h2><p class="sub">まず地図のピンが正しい場所か確認。次に形とサイズを決めます。</p>
-        <label>ルートの形</label>
+        <h2>② Plan the patrol route</h2><p class="sub">Check the map pin, then choose a shape and size.</p>
+        <label>Route shape</label>
         <div class="seg">
-          <button id="modeSquare" class="on" onclick="setRouteMode('square')">四角</button>
-          <button id="modePoly" onclick="setRouteMode('poly')">多角形をなぞる</button>
+          <button id="modeSquare" class="on" onclick="setRouteMode('square')">Square</button>
+          <button id="modePoly" onclick="setRouteMode('poly')">Draw a polygon</button>
         </div>
         <div id="sqCtl">
-          <label style="display:block; margin-top:14px;">大きさ（一辺）：<b id="sizeval">160</b> m</label>
+          <label style="display:block; margin-top:14px;">Size (one side): <b id="sizeval">160</b> m</label>
           <input id="size" type="range" min="60" max="260" value="160" oninput="resize()">
         </div>
         <div id="polyCtl" style="display:none;">
-          <p class="note" style="margin-top:14px; color:#475569;">地図をタップして畑の角を順に打つと、その形でみまわりします（3点以上）。</p>
+          <p class="note" style="margin-top:14px; color:#475569;">Tap each corner of the field on the map; three or more points define the patrol.</p>
           <div style="display:flex; gap:8px; align-items:center; margin:6px 0;">
-            <button class="btn ghost" style="width:auto; padding:6px 12px;" onclick="undoPolyPoint()">↩ 頂点を戻す</button>
-            <button class="btn ghost" style="width:auto; padding:6px 12px;" onclick="clearPoly()">全消し</button>
-            <span class="note" id="polyCount">0 点</span>
+            <button class="btn ghost" style="width:auto; padding:6px 12px;" onclick="undoPolyPoint()">↩ Undo point</button>
+            <button class="btn ghost" style="width:auto; padding:6px 12px;" onclick="clearPoly()">Clear all</button>
+            <span class="note" id="polyCount">0 points</span>
           </div>
         </div>
-        <label style="display:block; margin-top:10px;">高さ：<b id="altval">25</b> m</label>
+        <label style="display:block; margin-top:10px;">Altitude: <b id="altval">25</b> m</label>
         <input id="alt" type="range" min="10" max="60" value="25" oninput="document.getElementById('altval').textContent=this.value">
         <div style="margin-top:10px;">
-          <button class="btn ghost" id="btnHome" style="width:auto; padding:6px 12px;" onclick="toggleHomePlace()">🛫 離発着地点を指定</button>
-          <span class="note" id="homeNote">未指定（巡回エリア中心から発着）</span>
+          <button class="btn ghost" id="btnHome" style="width:auto; padding:6px 12px;" onclick="toggleHomePlace()">🛫 Set takeoff point</button>
+          <span class="note" id="homeNote">Not set (use the center of the patrol area)</span>
         </div>
         <p class="note" id="s2msg" style="display:none; color:#dc2626; font-weight:700;"></p>
-        <button class="btn green" onclick="goPrecheck()">このルートで確定</button>
-        <button class="btn ghost" onclick="go(1)">場所を変える</button>
-        <p class="note">四角＝手軽 ／ 多角形＝畑の形そのまま（地図をなぞる）。②実行層はどちらも同じ。</p>
+        <button class="btn green" onclick="goPrecheck()">Use this route</button>
+        <button class="btn ghost" onclick="go(1)">Change location</button>
+        <p class="note">A square is quick; a polygon follows the field boundary. Both use the same flight layer.</p>
         <div class="steps"><i class="dot on"></i><i class="dot on"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div>
       </div>
-      <!-- 3 飛行前チェック -->
+      <!-- 3 Preflight check -->
       <div class="screen" id="s3">
-        <h2>③ 飛ばす前の安全チェック</h2><p class="sub">無理な計画は、飛ばす前に止めます。</p>
-        <div id="checks"><p class="note">チェック中…</p></div>
-        <button class="btn green" id="btnFly" onclick="go(4)">安全確認OK・次へ</button>
-        <button class="btn ghost" onclick="go(2)">ルートを見直す</button>
-        <p class="note">電池・高さ・距離のほか、空港・鉄道・送電線・学校や病院・時間帯・天気も実データで確認します。</p>
-        <p class="note">※ 実機では機体の登録とリモートID搭載（100g以上で義務）もご確認ください。</p>
+        <h2>③ Safety check before flight</h2><p class="sub">Unsafe plans are stopped before takeoff.</p>
+        <div id="checks"><p class="note">Running checks...</p></div>
+        <button class="btn green" id="btnFly" onclick="go(4)">Checks passed — continue</button>
+        <button class="btn ghost" onclick="go(2)">Review route</button>
+        <p class="note">Live checks cover battery, altitude, distance, airports, railways, power lines, schools, hospitals, daylight, and weather.</p>
+        <p class="note">For hardware flights, also confirm aircraft registration and Remote ID requirements for vehicles of 100 g or more.</p>
         <div class="steps"><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div>
       </div>
-      <!-- 4 実行 -->
+      <!-- 4 Final check -->
       <div class="screen" id="s4">
-        <h2>④ 出発前のさいごの確認</h2><p class="sub">機体と周りは、画面からは見えません。目で確かめてください。</p>
+        <h2>④ One last check before takeoff</h2><p class="sub">The screen cannot see the drone or its surroundings. Check them yourself.</p>
         <div id="preflight">
-          <label class="ck"><input type="checkbox" onchange="ckChanged()"> プロペラに傷・ゆるみがない</label>
-          <label class="ck"><input type="checkbox" onchange="ckChanged()"> 電池はしっかり充電した</label>
-          <label class="ck"><input type="checkbox" onchange="ckChanged()"> まわりに人・車・障害物がない</label>
-          <label class="ck"><input type="checkbox" onchange="ckChanged()"> （実機の場合）機体登録・保険を確認した</label>
+          <label class="ck"><input type="checkbox" onchange="ckChanged()"> Propellers have no damage or looseness</label>
+          <label class="ck"><input type="checkbox" onchange="ckChanged()"> Battery is fully charged</label>
+          <label class="ck"><input type="checkbox" onchange="ckChanged()"> No people, vehicles, or obstacles are nearby</label>
+          <label class="ck"><input type="checkbox" onchange="ckChanged()"> For hardware: registration and insurance are confirmed</label>
         </div>
-        <button class="btn big green" id="btnStart" onclick="startFlight()" disabled>▶ みまわりを開始</button>
+        <button class="btn big green" id="btnStart" onclick="startFlight()" disabled>▶ Start patrol</button>
         <div id="s4msg"></div>
-        <button class="btn ghost" onclick="go(2)">ルートを見直す</button>
-        <p class="note">全部チェックすると開始できます。裏でArduPilotにミッションと安全設定（フェンス等）を送り、自動で飛行します。<br>（シミュレータの起動に約30秒かかります）</p>
+        <button class="btn ghost" onclick="go(2)">Review route</button>
+        <p class="note">Check every item to start. The app sends the mission and safety settings to ArduPilot, then flies automatically.<br>Starting the simulator takes about 30 seconds.</p>
         <div class="steps"><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot"></i><i class="dot"></i></div>
       </div>
-      <!-- 5 飛行中 -->
+      <!-- 5 In flight -->
       <div class="screen" id="s5">
-        <h2>⑤ みまわり中…</h2>
-        <div class="phase" id="phaseMsg">準備中…</div>
+        <h2>⑤ Patrolling...</h2>
+        <div class="phase" id="phaseMsg">Getting ready...</div>
         <div class="prog"><div id="progbar"></div></div>
-        <p style="font-size:15px; margin:4px 0;">みまわり <b id="wpText">0 / 4</b> 地点</p>
+        <p style="font-size:15px; margin:4px 0;">Patrol point <b id="wpText">0 / 4</b></p>
         <div class="chips" id="chips">
-          <span class="chip wait" id="chipAtt">姿勢 —</span>
-          <span class="chip wait" id="chipRange">範囲 —</span>
-          <span class="chip wait" id="chipBatt">電池 —</span>
+          <span class="chip wait" id="chipAtt">Attitude —</span>
+          <span class="chip wait" id="chipRange">Safe area —</span>
+          <span class="chip wait" id="chipBatt">Battery —</span>
         </div>
         <div class="tele">
-          <div>モード<b id="teleMode">—</b></div>
-          <div>高度<b id="teleAlt">—</b></div>
-          <div>次の地点まで<b id="teleDist">—</b></div>
-          <div>電池<b id="teleBatt">—</b></div>
+          <div>Mode<b id="teleMode">—</b></div>
+          <div>Altitude<b id="teleAlt">—</b></div>
+          <div>Next point<b id="teleDist">—</b></div>
+          <div>Battery<b id="teleBatt">—</b></div>
         </div>
         <div class="apbox">
-          <div class="aphead">ArduPilot 内部（説明用ライブ表示）</div>
+          <div class="aphead">Inside ArduPilot (live explanatory view)</div>
           <div class="apgrid">
-            <div>アーム<b id="apArmed">—</b></div>
-            <div>EKF(位置)<b id="apEkf">—</b></div>
+            <div>Armed<b id="apArmed">—</b></div>
+            <div>EKF position<b id="apEkf">—</b></div>
             <div>GPS<b id="apGps">—</b></div>
-            <div>機体状態<b id="apSys">—</b></div>
+            <div>Vehicle state<b id="apSys">—</b></div>
           </div>
-          <div class="aplog" id="apLog"><span class="t">ArduPilotからのメッセージがここに流れます…</span></div>
+          <div class="aplog" id="apLog"><span class="t">ArduPilot messages will appear here...</span></div>
         </div>
-        <button class="btn ghost" id="btnStop" onclick="stopFlight()">中止してすぐ戻す</button>
-        <p class="note">🔒 通信が切れても、機体は自動で帰ってくる設定です（フェンス・電池の安全装置も有効）。<br>👀 画面だけでなく、機体からも目を離さないでください。</p>
+        <button class="btn ghost" id="btnStop" onclick="stopFlight()">Stop and return now</button>
+        <p class="note">🔒 The drone is configured to return automatically if communication is lost; fence and battery safeguards are also active.<br>👀 Keep watching the drone, not just the screen.</p>
         <div class="steps"><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot"></i></div>
       </div>
-      <!-- 6 完了 -->
+      <!-- 6 Complete -->
       <div class="screen" id="s6">
-        <div class="done"><div class="big" id="doneIcon">✅</div><h2 id="doneTitle">みまわり完了</h2><p class="sub" id="doneSub">ドローンは無事に戻りました。</p></div>
+        <div class="done"><div class="big" id="doneIcon">✅</div><h2 id="doneTitle">Patrol complete</h2><p class="sub" id="doneSub">The drone returned safely.</p></div>
         <div class="tele" id="doneStats" style="display:none"></div>
         <div id="doneErr"></div>
-        <button class="btn" onclick="downloadLog()">📄 飛行日誌をダウンロード</button>
-        <p class="note">飛行の記録（日時・場所・高度・経過）を自動で作成しました。実機では日誌の保存が法令上必要です。</p>
-        <button class="btn green" onclick="openDashboard()">一覧に戻る</button>
+        <button class="btn" onclick="downloadLog()">📄 Download flight log</button>
+        <p class="note">A flight record covering time, place, altitude, and events was created automatically. Hardware flights may require retaining this log by law.</p>
+        <button class="btn green" onclick="openDashboard()">Back to saved patrols</button>
         <div class="steps"><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i></div>
       </div>
     </div>
   </div>
-  <p class="archnote">構成（LIVE）：ブラウザ（このUI・実地図）→ server.py(HTTP) → dronekit/MAVLink → ArduPilot(SITL)。住所→座標→四角ミッション→AUTO飛行→帰還を、実地図と実テレメトリで表示。</p>
+  <p class="archnote">Live architecture: browser UI and map → server.py (HTTP) → DroneKit/MAVLink → ArduPilot SITL. The app shows address lookup, mission, AUTO flight, and return using a live map and telemetry.</p>
 </div>
 
 <script>
   let cur = 1;
-  let geo = null;           // 直近のジオコード結果 {lat, lon, source, address}
-  let statusTimer = null;   // ⑤ のポーリング
+  let geo = null;           // Latest geocode result {lat, lon, source, address}
+  let statusTimer = null;   // Step 5 polling timer
 
-  // ---- 地図(Leaflet) ----
+  // ---- Map (Leaflet) ----
   let map=null, centerMarker=null, routeLayer=null, droneMarker=null, trailLine=null;
-  let routeMode='square';       // 'square' | 'poly'（多角形をなぞる, UI C）
-  let polyCorners=[];           // 多角形の頂点 [[lat,lon],...]
-  let polyMarkers=[];           // 各頂点の地図マーカー
-  let homePoint=null;           // 離発着地点(ホーム) [lat,lon]（未設定ならエリア中心）
-  let homeMarker=null;          // 離発着地点マーカー
-  let placingHome=false;        // 離発着地点をクリック設置するモード
+  let routeMode='square';       // 'square' | 'poly' (map-drawn polygon, UI C)
+  let polyCorners=[];           // Polygon vertices [[lat,lon],...]
+  let polyMarkers=[];           // Map marker for each vertex
+  let homePoint=null;           // Takeoff/landing home [lat,lon], or area center
+  let homeMarker=null;          // Takeoff/landing marker
+  let placingHome=false;        // Click-to-place-home mode
   const HOME_ICON = (typeof L!=='undefined') ? L.divIcon({className:'', html:'<div style="font-size:20px;line-height:1">🛫</div>', iconSize:[22,22], iconAnchor:[11,20]}) : null;
   let trailPts=[];
   const HAS_LEAFLET = (typeof L !== 'undefined');
   const DRONE_ICON = HAS_LEAFLET ? L.divIcon({className:'', html:'<div class="droneicon">🚁</div>', iconSize:[22,22], iconAnchor:[11,11]}) : null;
 
   function ensureMap(){
-    if(map || !HAS_LEAFLET) return;   // Leaflet未読込(オフライン)ならUIだけ動かす
+    if(map || !HAS_LEAFLET) return;   // Keep the UI usable when Leaflet is unavailable offline.
     map = L.map('map', { zoomControl:true, attributionControl:true }).setView([35.1853,136.8992], 16);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom:19, attribution:'© OpenStreetMap contributors'
     }).addTo(map);
-    map.on('click', onMapClick);   // 多角形モードで角を打つ
+    map.on('click', onMapClick);   // Add corners in polygon mode.
   }
 
-  // ---- 多角形ルート（地図をなぞる, UI C） ----
+  // ---- Map-drawn polygon route (UI C) ----
   function setRouteMode(mode){
     routeMode = mode;
     document.getElementById('modeSquare').classList.toggle('on', mode==='square');
@@ -326,11 +326,11 @@
     clearPoly();
     if(routeLayer && map){ map.removeLayer(routeLayer); routeLayer=null; }
     if(mode==='square'){ showRoute(); }
-    else { document.getElementById('maptag').textContent='地図をタップして角を打つ'; }
+    else { document.getElementById('maptag').textContent='Tap the map to add corners'; }
   }
   function onMapClick(e){
     if(!map) return;
-    if(cur!==2) return;   // ルート編集は②画面のみ（飛行中などに頂点や離発着地点を触れない）
+    if(cur!==2) return;   // Edit the route only in step 2, never during flight.
     if(placingHome){ setHome(e.latlng.lat, e.latlng.lng); return; }
     if(routeMode!=='poly') return;
     polyCorners.push([e.latlng.lat, e.latlng.lng]);
@@ -339,35 +339,35 @@
     redrawPoly();
   }
 
-  // ---- 離発着地点(ホーム) ----
+  // ---- Takeoff/landing point (home) ----
   function toggleHomePlace(){
     placingHome = !placingHome;
     document.getElementById('btnHome').classList.toggle('on', placingHome);
-    document.getElementById('maptag').textContent = placingHome ? '地図をタップして離発着地点を置く' : '地図';
+    document.getElementById('maptag').textContent = placingHome ? 'Tap the map to set the takeoff point' : 'Map';
     document.getElementById('homeNote').textContent = placingHome
-      ? '地図をタップしてください（🛫を置く）'
-      : (homePoint ? ('離発着: '+homePoint[0].toFixed(5)+', '+homePoint[1].toFixed(5)) : '未指定（巡回エリア中心から発着）');
+      ? 'Tap the map to place 🛫'
+      : (homePoint ? ('Takeoff: '+homePoint[0].toFixed(5)+', '+homePoint[1].toFixed(5)) : 'Not set (use the center of the patrol area)');
   }
   function setHome(lat, lon){
     homePoint = [lat, lon];
     if(homeMarker && map) map.removeLayer(homeMarker);
-    homeMarker = L.marker([lat,lon], HOME_ICON?{icon:HOME_ICON}:{}).addTo(map).bindPopup('離発着地点');
+    homeMarker = L.marker([lat,lon], HOME_ICON?{icon:HOME_ICON}:{}).addTo(map).bindPopup('Takeoff and landing point');
     placingHome = false;
     document.getElementById('btnHome').classList.remove('on');
-    document.getElementById('maptag').textContent='地図';
-    document.getElementById('homeNote').textContent='離発着: '+lat.toFixed(5)+', '+lon.toFixed(5)+'（タップし直しで変更）';
+    document.getElementById('maptag').textContent='Map';
+    document.getElementById('homeNote').textContent='Takeoff: '+lat.toFixed(5)+', '+lon.toFixed(5)+' (tap again to change)';
   }
   function clearHome(){
     homePoint=null; placingHome=false;
     if(homeMarker && map){ map.removeLayer(homeMarker); homeMarker=null; }
     const b=document.getElementById('btnHome'); if(b) b.classList.remove('on');
-    const n=document.getElementById('homeNote'); if(n) n.textContent='未指定（巡回エリア中心から発着）';
+    const n=document.getElementById('homeNote'); if(n) n.textContent='Not set (use the center of the patrol area)';
   }
   function redrawPoly(){
     if(routeLayer && map){ map.removeLayer(routeLayer); routeLayer=null; }
     const el=document.getElementById('polyCount');
-    if(el) el.textContent = polyCorners.length + ' 点';
-    const m=document.getElementById('s2msg');           // 頂点を打ったら警告を消す
+    if(el) el.textContent = polyCorners.length + ' points';
+    const m=document.getElementById('s2msg');           // Clear the warning after adding a point.
     if(m && polyCorners.length>=3) m.style.display='none';
     if(polyCorners.length>=2){
       const style={color:'#2563eb', weight:3, dashArray:'8 5', fillColor:'#2563eb', fillOpacity:.08};
@@ -384,16 +384,16 @@
     polyCorners=[];
     for(const m of polyMarkers){ if(m && map) map.removeLayer(m); }
     polyMarkers=[];
-    const el=document.getElementById('polyCount'); if(el) el.textContent='0 点';
+    const el=document.getElementById('polyCount'); if(el) el.textContent='0 points';
   }
 
-  // 中心(緯度経度)から北へdN・東へdE[m]ずらした[lat,lon]（patrol_spineと同式）
+  // Offset [lat,lon] by dN north and dE east, matching patrol_spine.
   function metresToLatLng(lat, lon, dN, dE){
     const R=6378137.0;
     const dLat=dN/R, dLon=dE/(R*Math.cos(Math.PI*lat/180));
     return [lat + dLat*180/Math.PI, lon + dLon*180/Math.PI];
   }
-  // 中心＋一辺(m)から四角の4角[lat,lon]（build_patrol_missionと同順）
+  // Build square corners in the same order as build_patrol_mission.
   function squareCorners(lat, lon, side){
     const h=side/2;
     return [
@@ -413,20 +413,20 @@
     return j;
   }
 
-  // ---- 画面遷移 ----
+  // ---- Screen transitions ----
   let dashTimer=null;
   function openDashboard(){
     stopPolling();
     document.getElementById('view-planner').classList.remove('active');
     document.getElementById('view-dashboard').classList.add('active');
-    refreshFlyBanner();   // 飛行が続いていれば「戻る」バナーを出す
+    refreshFlyBanner();   // Show the return banner while a flight continues.
     if(dashTimer) clearInterval(dashTimer);
-    dashTimer=setInterval(refreshFlyBanner, 5000);   // 飛行終了でバナーが自動で消えるように
+    dashTimer=setInterval(refreshFlyBanner, 5000);   // Hide banner automatically after flight.
     window.scrollTo(0,0);
   }
   function stopDashTimer(){ if(dashTimer){ clearInterval(dashTimer); dashTimer=null; } }
 
-  // ---- 飛行中の復帰（リロード・一覧に戻った後でも⑤へ戻れる） ----
+  // ---- Resume step 5 after reload or a return to the dashboard ----
   function isFlying(s){ return s && s.phase && !['idle','done','error'].includes(s.phase); }
   async function refreshFlyBanner(){
     try{
@@ -441,7 +441,7 @@
     document.getElementById('s'+cur).classList.remove('active');
     cur=5; document.getElementById('s5').classList.add('active');
     ensureMap();
-    routeLayer_isServer=false;   // サーバの実ルートを再描画させる
+    routeLayer_isServer=false;   // Force redraw from the server's actual route.
     setTimeout(()=>{ if(map) map.invalidateSize(); }, 80);
     startPolling();
     window.scrollTo(0,0);
@@ -454,15 +454,15 @@
     geo = null;
     document.getElementById('s'+cur).classList.remove('active'); cur=1;
     document.getElementById('s1').classList.add('active');
-    document.getElementById('maptag').textContent='地図';
+    document.getElementById('maptag').textContent='Map';
     document.getElementById('coordtag').style.display='none';
-    document.getElementById('findNote').textContent='例）「名古屋城」「東京駅」「大阪駅」';
-    // 地図の後片付け
+    document.getElementById('findNote').textContent='Examples: Nagoya Castle, Tokyo Station, Osaka Station';
+    // Clean up the map.
     clearMapOverlays();
-    // 表示直後は地図のサイズが0なので、可視化してからサイズ再計算
+    // Recalculate after display because the hidden map initially has zero size.
     ensureMap();
-    setRouteMode('square');   // ルート形状を既定(四角)に戻す
-    resetChecklist();         // 出発前チェックをやり直してもらう
+    setRouteMode('square');   // Restore the default square route.
+    resetChecklist();         // Require the final checklist again.
     setTimeout(()=>{ map.invalidateSize(); }, 80);
     window.scrollTo(0,0);
   }
@@ -477,44 +477,44 @@
     centerMarker=routeLayer=droneMarker=trailLine=null;
   }
 
-  // ---- ① 住所→座標（実ジオコーディング） ----
+  // ---- 1) Address to coordinates (live geocoding) ----
   async function findPlace(){
     const addr = (document.getElementById('addr').value||'').trim();
     if(!addr){ return; }
     const btn = document.getElementById('btnFind');
-    btn.disabled = true; btn.textContent = '検索中…';
+    btn.disabled = true; btn.textContent = 'Searching...';
     try{
       geo = await api('/api/geocode', { address: addr });
       geo.address = addr;
       showPin(addr, geo);
       document.getElementById('findNote').textContent =
-        '見つかりました：' + geo.lat.toFixed(5) + ', ' + geo.lon.toFixed(5) +
-        '（' + (geo.source==='online'?'オンライン':'内蔵データ') + '）';
+        'Found: ' + geo.lat.toFixed(5) + ', ' + geo.lon.toFixed(5) +
+        ' (' + (geo.source==='online'?'online':'built-in data') + ')';
       go(2);
     }catch(e){
-      document.getElementById('findNote').textContent = '見つかりませんでした：' + e.message;
+      document.getElementById('findNote').textContent = 'Not found: ' + e.message;
     }finally{
-      btn.disabled = false; btn.textContent = 'この場所を探す';
+      btn.disabled = false; btn.textContent = 'Find this place';
     }
   }
 
   function showPin(addr, g){
     if(!g) return;
     ensureMap();
-    document.getElementById('maptag').textContent=addr||'指定地点';
+    document.getElementById('maptag').textContent=addr||'Selected location';
     const c=document.getElementById('coordtag');
     c.style.display='block';
     c.textContent = g.lat.toFixed(6) + ', ' + g.lon.toFixed(6);
     if(centerMarker) map.removeLayer(centerMarker);
-    centerMarker = L.marker([g.lat, g.lon]).addTo(map).bindPopup(addr||'指定地点');
+    centerMarker = L.marker([g.lat, g.lon]).addTo(map).bindPopup(addr||'Selected location');
     map.setView([g.lat, g.lon], 16);
     setTimeout(()=>{ map.invalidateSize(); }, 60);
   }
 
-  // ルートを地図に描く（プランニング中はクライアント計算）
+  // Draw route using client-side calculations during planning.
   function showRoute(){
     ensureMap();
-    if(routeMode==='poly'){ redrawPoly(); return; }   // 多角形は打った頂点を再描画
+    if(routeMode==='poly'){ redrawPoly(); return; }   // Redraw entered polygon vertices.
     if(!geo) return;
     const side=+document.getElementById('size').value;
     drawRoute(squareCorners(geo.lat, geo.lon, side));
@@ -529,12 +529,12 @@
     showRoute();
   }
 
-  // ---- ③ 実チェック ----
+  // ---- 3) Live checks ----
   async function goPrecheck(){
     if(routeMode==='poly' && polyCorners.length<3){
       const m=document.getElementById('s2msg');
       m.style.display='block';
-      m.textContent='⚠ 多角形は、地図をタップして角を3点以上打ってください（いま '+polyCorners.length+' 点）';
+      m.textContent='⚠ Tap at least three polygon corners on the map (currently '+polyCorners.length+' points)';
       return;
     }
     const m2=document.getElementById('s2msg'); if(m2) m2.style.display='none';
@@ -542,35 +542,35 @@
     const side=+document.getElementById('size').value, alt=+document.getElementById('alt').value;
     const box=document.getElementById('checks');
     const btn=document.getElementById('btnFly');
-    // 実データ照会(地図・天気)は数秒かかるため、何をしているかを見せる
+    // Map and weather lookups take several seconds, so explain the wait.
     box.innerHTML =
       '<div class="checking"><span class="spin"></span><span class="txt">'+
-      '<b>安全チェック中…（数秒かかります）</b>'+
-      '<small>地図の実データ（鉄道・送電線・学校/病院・文化財）と天気・時間帯を確認しています</small>'+
+      '<b>Running safety checks... (this takes a few seconds)</b>'+
+      '<small>Checking live map sources (railways, power lines, schools, hospitals, heritage), weather, and daylight</small>'+
       '</span></div>';
     btn.disabled=true;
     try{
       const body={ side, alt };
-      if(geo){ body.lat=geo.lat; body.lon=geo.lon; }   // 位置ベース評価(空港/禁止ゾーン)に必要
-      if(routeMode==='poly'){ body.corners=polyCorners; }   // 多角形はその実形状で評価
-      if(homePoint){ body.home_lat=homePoint[0]; body.home_lon=homePoint[1]; }  // 離発着地点
+      if(geo){ body.lat=geo.lat; body.lon=geo.lon; }   // Needed for airport/zone checks.
+      if(routeMode==='poly'){ body.corners=polyCorners; }   // Assess the true polygon.
+      if(homePoint){ body.home_lat=homePoint[0]; body.home_lon=homePoint[1]; }  // Home point.
       const res=await api('/api/precheck', body);
       box.innerHTML='';
       const order = res.order || Object.keys(res.checks);
-      // 注意(NG)を上へ: NGのblock → NGのwarn → OK の順に並べ替え
+      // Sort issues first: failed block, failed warning, then passed.
       const entries = order.map(k=>[k, res.checks[k]]).filter(([k,c])=>!!c);
       entries.sort((a,b)=>{
         const w=([,c])=> c.ok ? 2 : (c.level==='block' ? 0 : 1);
         return w(a)-w(b);
       });
-      // サマリー行（結論を先に）
+      // Lead with a summary conclusion.
       const ngs=entries.filter(([,c])=>!c.ok);
       const sum=document.createElement('div');
       sum.className='cksum'+(ngs.length? (ngs.some(([,c])=>c.level==='block')?' bad':' warn'):'');
       sum.textContent = ngs.length
-        ? '⚠ 注意 '+ngs.length+'件 ・ OK '+(entries.length-ngs.length)+'件'
-          +(ngs.some(([,c])=>c.level==='block')?'（計画の修正が必要）':'（飛行はできます）')
-        : '✓ すべてOK（'+entries.length+'件）';
+        ? '⚠ '+ngs.length+' issue(s) · '+(entries.length-ngs.length)+' passed'
+          +(ngs.some(([,c])=>c.level==='block')?' (change the plan)':' (flight is allowed)')
+        : '✓ All '+entries.length+' checks passed';
       box.appendChild(sum);
       for(const [key,c] of entries){
         const cls = c.ok ? ' pass' : (c.level==='warn' ? ' warn' : ' ng');
@@ -584,30 +584,30 @@
         box.appendChild(div);
       }
       btn.disabled=!res.ok;
-      btn.textContent=res.ok?'安全確認OK・次へ':'⚠ 計画を見直してください';
-      mockEvaluate(box, side, alt);   // 残る未実装(建物高さ/地形)はモックのまま"評価している風"に
+      btn.textContent=res.ok?'Checks passed — continue':'⚠ Review the plan';
+      mockEvaluate(box, side, alt);   // Keep building/terrain evaluation explicitly mocked.
     }catch(e){
       box.replaceChildren(); const err=document.createElement('div'); err.className='err';
-      err.textContent='チェック失敗：'+e.message; box.appendChild(err);
+      err.textContent='Checks failed: '+e.message; box.appendChild(err);
     }
   }
 
-  // まだ実装していない評価（建物高さ・地形AGL＝重いデータが要る）のモック。
-  // フェンス整合・空港近接・DIDゾーンは実チェック化したので上の実チェックへ移動済み。
-  // "評価中→判定" のアニメで実装後の体験を先取りする。建物高さは巡回高度に連動。飛行判定には影響しない。
+  // Mock checks requiring large datasets: building height and terrain AGL.
+  // Fence, airport, and DID checks above are live. This animation previews the
+  // intended experience and never affects flight clearance.
   function buildMockChecks(side, alt){
-    const bOk = alt >= 30;   // 高度に連動して判定が変わる
+    const bOk = alt >= 30;   // Make the mock result respond to altitude.
     return [
-      { label: bOk ? '建物より高く飛びます' : '建物より低く飛んでしまうかも', ok: bOk,
-        detail: bOk ? ('みまわり高度 '+alt+'m は周辺建物より高い想定です')
-                    : ('周辺に約30mの建物想定。高度 '+alt+'m はやや低い→上げると安全') },
-      { label:'地形の起伏は問題ありません', ok:true,
-        detail:'地表の起伏はゆるやか。対地高度を保てる想定です' },
+      { label: bOk ? 'The route is above nearby buildings' : 'The route may be below nearby buildings', ok: bOk,
+        detail: bOk ? ('The '+alt+' m patrol altitude is assumed to clear nearby buildings')
+                    : ('Nearby buildings are assumed to reach 30 m; increasing '+alt+' m would be safer') },
+      { label:'Terrain variation is acceptable', ok:true,
+        detail:'Terrain is assumed to be gentle enough to maintain altitude above ground' },
     ];
   }
   function mockEvaluate(box, side, alt){
     const head=document.createElement('div');
-    head.className='planned-head'; head.textContent='追加の安全評価（モック・デモ用／実データではありません）';
+    head.className='planned-head'; head.textContent='Additional safety estimates (DEMO MOCK — not live data)';
     box.appendChild(head);
     const checks=buildMockChecks(side, alt);
     const rows=checks.map(c=>{
@@ -616,13 +616,13 @@
       const icon=document.createElement('span'); icon.className='i'; icon.textContent='◍';
       const txt=document.createElement('span'); txt.className='txt';
       const title=document.createElement('b'); title.textContent=c.label;
-      const tag=document.createElement('span'); tag.className='tag mock'; tag.textContent='モック'; title.appendChild(tag);
-      const detail=document.createElement('small'); detail.textContent='評価中…';
+      const tag=document.createElement('span'); tag.className='tag mock'; tag.textContent='MOCK'; title.appendChild(tag);
+      const detail=document.createElement('small'); detail.textContent='Evaluating...';
       txt.append(title,detail); div.append(icon,txt);
       box.appendChild(div);
       return div;
     });
-    // 一つずつ"評価完了"していくように見せる（staggered）
+    // Complete mock evaluations one at a time.
     checks.forEach((c,i)=>{
       setTimeout(()=>{
         rows[i].className='check '+(c.ok?'':'warn');
@@ -632,16 +632,16 @@
     });
   }
 
-  // ---- ④ 開始 ----
+  // ---- 4) Start ----
   async function startFlight(){
     const side=+document.getElementById('size').value, alt=+document.getElementById('alt').value;
     const btn=document.getElementById('btnStart');
-    btn.disabled=true; btn.textContent='開始しています…';
+    btn.disabled=true; btn.textContent='Starting...';
     const body={ side, alt };
     if(geo){ body.address=geo.address; body.lat=geo.lat; body.lon=geo.lon; }
     else{ body.address=(document.getElementById('addr').value||'').trim(); }
-    if(routeMode==='poly' && polyCorners.length>=3){ body.corners=polyCorners; }   // 多角形ルート
-    if(homePoint){ body.home_lat=homePoint[0]; body.home_lon=homePoint[1]; }        // 離発着地点
+    if(routeMode==='poly' && polyCorners.length>=3){ body.corners=polyCorners; }   // Polygon route.
+    if(homePoint){ body.home_lat=homePoint[0]; body.home_lon=homePoint[1]; }        // Home point.
     const msg=document.getElementById('s4msg'); msg.innerHTML='';
     try{
       await api('/api/start', body);
@@ -650,54 +650,54 @@
       startPolling();
     }catch(e){
       msg.replaceChildren(); const err=document.createElement('div'); err.className='err';
-      err.append(document.createTextNode('開始できませんでした：'+e.message),document.createElement('br'),
-                 document.createTextNode('もう一度お試しください。')); msg.appendChild(err);
+      err.append(document.createTextNode('Could not start: '+e.message),document.createElement('br'),
+                 document.createTextNode('Please try again.')); msg.appendChild(err);
     }finally{
-      btn.disabled=false; btn.textContent='▶ みまわりを開始';
+      btn.disabled=false; btn.textContent='▶ Start patrol';
     }
   }
 
   async function stopFlight(){
-    // 着陸完了(done)まで40〜90秒かかるため、押した瞬間に状態が分かるようにする
+    // Landing can take 40–90 seconds, so acknowledge the request immediately.
     const b=document.getElementById('btnStop');
-    b.disabled=true; b.textContent='🛬 もどしています…（着陸まで1分ほどお待ちください）';
+    b.disabled=true; b.textContent='🛬 Heading back... landing may take about a minute';
     try{
       await api('/api/stop', {});
-      document.getElementById('phaseMsg').textContent='中止を受け付けました。ドローンを戻しています…';
+      document.getElementById('phaseMsg').textContent='Stop requested. The drone is heading back...';
     }catch(e){
-      b.disabled=false; b.textContent='中止してすぐ戻す';
-      document.getElementById('phaseMsg').textContent='中止できませんでした。もう一度押してください（'+e.message+'）';
+      b.disabled=false; b.textContent='Stop and return now';
+      document.getElementById('phaseMsg').textContent='Could not request a stop. Please try again ('+e.message+')';
     }
   }
 
-  // ---- ⑤ ポーリングで実テレメトリ＋実地図表示 ----
+  // ---- 5) Poll live telemetry and update the map ----
   function startPolling(){ stopPolling(); statusTimer=setInterval(pollStatus, 1000); pollStatus(); }
   function stopPolling(){ if(statusTimer){ clearInterval(statusTimer); statusTimer=null; } }
 
-  // ArduPilotのモード名を非エンジニア向けの言葉に
-  const MODE_JA={ STABILIZE:'手動', GUIDED:'離陸・指示', AUTO:'自動みまわり中', RTL:'自動で帰還中',
-    LAND:'着陸中', LOITER:'その場で待機', BRAKE:'緊急停止', POSHOLD:'位置保持', ALT_HOLD:'高度保持' };
-  function modeJa(m){ return m ? ((MODE_JA[m]||m)+'（'+m+'）') : '—'; }
+  // Plain-English ArduPilot mode labels for nontechnical users.
+  const MODE_LABELS={ STABILIZE:'Manual control', GUIDED:'Takeoff / guided', AUTO:'Automatic patrol', RTL:'Returning automatically',
+    LAND:'Landing', LOITER:'Waiting in place', BRAKE:'Emergency stop', POSHOLD:'Holding position', ALT_HOLD:'Holding altitude' };
+  function modeLabel(m){ return m ? ((MODE_LABELS[m]||m)+' ('+m+')') : '—'; }
 
   const PHASE_TEXT={
-    geocoding:'住所を座標に変換中…', launching:'シミュレータを起動中…（約30秒）',
-    connecting:'ArduPilotに接続中…', prearm:'機体の準備中…（GPS受信を待っています）',
-    takeoff:'離陸中…', patrol:'みまわり中…', rtl:'もどっています…（自動帰還）',
-    done:'完了', error:'エラー', idle:'待機中'
+    geocoding:'Finding that location...', launching:'Starting the simulator... (about 30 seconds)',
+    connecting:'Connecting to ArduPilot...', prearm:'Getting the drone ready... waiting for GPS',
+    takeoff:'Taking off...', patrol:'Patrolling...', rtl:'Heading back automatically...',
+    done:'Complete', error:'Error', idle:'Ready'
   };
 
   function updateConn(s){
     const el=document.getElementById('connState');
-    if(s.connected){ el.className=''; el.textContent='● 接続中'+(s.mode?'（'+s.mode+'）':''); }
-    else{ el.className='off'; el.textContent='● 未接続'; }
+    if(s.connected){ el.className=''; el.textContent='● Connected'+(s.mode?' ('+s.mode+')':''); }
+    else{ el.className='off'; el.textContent='● Disconnected'; }
   }
 
   async function pollStatus(){
     let s;
     try{ s=await api('/api/status'); }catch(e){ return; }
-    lastStatus=s;   // ⑥の飛行日誌ダウンロード用に保持
+    lastStatus=s;   // Retain for the step 6 flight-log download.
 
-    // 描画の一部が失敗しても「終了画面への遷移」だけは必ず行う
+    // Always allow completion-screen transition even if part of rendering fails.
     try{
       updateConn(s);
       document.getElementById('phaseMsg').textContent = s.message || PHASE_TEXT[s.phase] || '';
@@ -709,11 +709,11 @@
 
       document.getElementById('wpText').textContent=(s.wp_index||0)+' / '+(s.wp_total||4);
 
-      setChip('chipAtt','姿勢', s.attitude_ok);
-      setChip('chipRange','範囲', s.in_range);
-      setChip('chipBatt','電池', s.battery_ok);
+      setChip('chipAtt','Attitude', s.attitude_ok);
+      setChip('chipRange','Safe area', s.in_range);
+      setChip('chipBatt','Battery', s.battery_ok);
 
-      document.getElementById('teleMode').textContent=modeJa(s.mode);
+      document.getElementById('teleMode').textContent=modeLabel(s.mode);
       document.getElementById('teleAlt').textContent=(s.alt!=null?s.alt.toFixed(1)+' m':'—');
       document.getElementById('teleDist').textContent=(s.wp_distance!=null?Math.round(s.wp_distance)+' m':'—');
       document.getElementById('teleBatt').textContent=(s.battery!=null?s.battery+' %':'—');
@@ -725,7 +725,7 @@
     if(s.phase==='done' || s.phase==='error'){ stopPolling(); showDone(s); }
   }
 
-  // ---- ④ 出発前チェックリスト ----
+  // ---- 4) Final preflight checklist ----
   function ckChanged(){
     const boxes=document.querySelectorAll('#preflight input[type=checkbox]');
     document.getElementById('btnStart').disabled = ![...boxes].every(b=>b.checked);
@@ -735,13 +735,13 @@
     const btn=document.getElementById('btnStart'); if(btn) btn.disabled=true;
   }
 
-  // ---- ⑥ 飛行日誌ダウンロード ----
+  // ---- 6) Flight-log download ----
   let lastStatus=null;
   function downloadLog(){
     const txt=(lastStatus && lastStatus.flight_log) || '';
     if(!txt){
       const sub=document.getElementById('doneSub');
-      if(sub) sub.textContent='飛行記録がまだありません（飛行が終わると作成されます）。';
+      if(sub) sub.textContent='No flight log is available yet; one is created when the flight ends.';
       return;
     }
     const a=document.createElement('a');
@@ -751,29 +751,29 @@
     a.click(); URL.revokeObjectURL(a.href);
   }
 
-  // ArduPilot/安全機構のメッセージを非エンジニア向けに翻訳（未知のものは原文のまま）
-  const EVENT_JA=[
-    [/^Reached command #?(\d+)/i, m=>'みまわり地点 '+m[1]+' に到着'],
-    [/^Mission: (\d+) WP/i,       m=>'次の地点へ向かっています（#'+m[1]+'）'],
-    [/^Arming motors/i,           ()=>'モーター始動'],
-    [/^Disarming motors/i,        ()=>'モーター停止（着地）'],
-    [/Hit ground/i,               ()=>'着地しました'],
-    [/^Fence breach/i,            ()=>'⚠ 飛行範囲（フェンス）を超えました → 自動で帰還します'],
-    [/^Battery 1 is low/i,        ()=>'⚠ 電池が少なくなりました → 自動で帰還します'],
-    [/^(PreArm|Arm): PS: batt (\d+)%<(\d+)%/i, m=>'離陸ブロック: 電池残量 '+m[2]+'%（'+m[3]+'% 必要）'],
-    [/^(PreArm|Arm): PS: no position/i,        ()=>'離陸ブロック: 位置がまだ確定していません（GPS待ち）'],
-    [/^PatrolSafety: out of range/i,           ()=>'⚠ みまわり範囲の外に出そう → 自動で帰還します'],
-    [/^PatrolSafety: battery low/i,            ()=>'⚠ 電池が少ない → 自動で帰還します'],
-    [/^PatrolSafety: attitude/i,               ()=>'⚠ 姿勢が乱れました → 自動で帰還します'],
-    [/^PatrolSafety ([\d.]+) loaded/i,         m=>'見守りスクリプト起動（v'+m[1]+'）'],
-    [/^EKF3 IMU\d+ origin set/i,               ()=>'位置の基準が確定しました'],
+  // Translate technical ArduPilot/safety events into plain English; preserve unknown text.
+  const EVENT_LABELS=[
+    [/^Reached command #?(\d+)/i, m=>'Reached patrol point '+m[1]],
+    [/^Mission: (\d+) WP/i,       m=>'Heading to the next point (#'+m[1]+')'],
+    [/^Arming motors/i,           ()=>'Motors started'],
+    [/^Disarming motors/i,        ()=>'Motors stopped after landing'],
+    [/Hit ground/i,               ()=>'Landed'],
+    [/^Fence breach/i,            ()=>'⚠ Heading back — the drone left the safe area'],
+    [/^Battery 1 is low/i,        ()=>'⚠ Heading back — the battery is running low'],
+    [/^(PreArm|Arm): PS: batt (\d+)%<(\d+)%/i, m=>'Takeoff blocked: battery '+m[2]+'% ('+m[3]+'% required)'],
+    [/^(PreArm|Arm): PS: no position/i,        ()=>'Takeoff blocked: waiting for a reliable GPS position'],
+    [/^PatrolSafety: out of range/i,           ()=>'⚠ Heading back — the drone was about to leave the safe area'],
+    [/^PatrolSafety: battery low/i,            ()=>'⚠ Heading back — the battery is low'],
+    [/^PatrolSafety: attitude/i,               ()=>'⚠ Heading back — the drone became unstable'],
+    [/^PatrolSafety ([\d.]+) loaded/i,         m=>'Safety monitor started (v'+m[1]+')'],
+    [/^EKF3 IMU\d+ origin set/i,               ()=>'Position reference is ready'],
   ];
-  function jaEvent(t){
-    for(const [re,f] of EVENT_JA){ const m=t.match(re); if(m) return f(m); }
+  function plainEvent(t){
+    for(const [re,f] of EVENT_LABELS){ const m=t.match(re); if(m) return f(m); }
     return null;
   }
 
-  // ArduPilot 内部パネル（説明用）: 状態グリッド＋メッセージログ
+  // ArduPilot explanatory panel: status grid and message log.
   function updateApPanel(s){
     const armed=document.getElementById('apArmed');
     armed.textContent = s.armed ? 'ARMED' : 'DISARMED';
@@ -790,10 +790,10 @@
       const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
       log.replaceChildren(); s.events.forEach(function(e){
         const cls = e.sev<=2 ? 'crit' : (e.sev<=4 ? 'warn' : '');
-        const ja = jaEvent(e.text);   // 訳せるものは日本語で（原文はツールチップ）
-        const line=document.createElement('div'); line.className='ln'; if(ja) line.title=e.text;
+        const plain = plainEvent(e.text);   // Show plain English; keep original in tooltip.
+        const line=document.createElement('div'); line.className='ln'; if(plain) line.title=e.text;
         const tm=document.createElement('span'); tm.className='t'; tm.textContent='+'+(e.t!=null?e.t:0)+'s';
-        const body=document.createElement('span'); body.className=cls; body.textContent=ja||e.text;
+        const body=document.createElement('span'); body.className=cls; body.textContent=plain||e.text;
         line.append(tm,document.createTextNode(' '),body); log.appendChild(line);
       });
       if(atBottom) log.scrollTop = log.scrollHeight;
@@ -801,10 +801,10 @@
   }
   function escapeHtml(x){ return String(x).replace(/[&<>]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]; }); }
 
-  // 実地図に、実ルート(角)と機体の実位置(緯度経度)を描く
+  // Draw actual route corners and live vehicle position on the map.
   function updateFlightMap(s){
     if(!map) return;
-    // バックエンドが実際の巡回ルート(四角/多角形)を返したら、それで上書き
+    // Replace the preview when the backend returns the actual route.
     if(s.corners && s.corners.length>=3 && !routeLayer_isServer){
       drawRoute(s.corners); routeLayer_isServer=true;
     }
@@ -812,7 +812,7 @@
       const p=[s.veh_lat, s.veh_lon];
       if(!droneMarker){ droneMarker = L.marker(p, DRONE_ICON?{icon:DRONE_ICON}:{}).addTo(map); }
       else{ droneMarker.setLatLng(p); }
-      // 軌跡
+      // Track.
       trailPts.push(p);
       if(trailPts.length>2){
         if(!trailLine){ trailLine=L.polyline(trailPts, {color:'#16a34a', weight:2, opacity:.7}).addTo(map); }
@@ -825,28 +825,28 @@
   function setChip(id,label,ok){
     const el=document.getElementById(id);
     if(ok===true){ el.className='chip'; el.textContent=label+' OK'; }
-    else if(ok===false){ el.className='chip bad'; el.textContent=label+' 注意'; }
+    else if(ok===false){ el.className='chip bad'; el.textContent=label+' — check'; }
     else{ el.className='chip wait'; el.textContent=label+' —'; }
   }
 
   function showDone(s){
     const err=(s.phase==='error');
     document.getElementById('doneIcon').textContent=err?'⚠️':'✅';
-    document.getElementById('doneTitle').textContent=err?'途中で停止しました':'みまわり完了';
-    document.getElementById('doneSub').textContent=err?'':'ドローンは無事に戻りました。';
+    document.getElementById('doneTitle').textContent=err?'Flight stopped early':'Patrol complete';
+    document.getElementById('doneSub').textContent=err?'':'The drone returned safely.';
     const doneErr=document.getElementById('doneErr'); doneErr.replaceChildren();
     if(err){ const d=document.createElement('div'); d.className='err'; d.textContent=s.message||''; doneErr.appendChild(d); }
-    // 飛行サマリー（時間・最高高度・地点数）※サマリー生成に失敗しても⑥へは必ず遷移する
+    // Always transition to step 6 even if summary generation fails.
     try{
       const st=document.getElementById('doneStats');
       let dur='—';
       if(s.started_at && s.finished_at){
         const d=Math.max(0, Math.round(s.finished_at - s.started_at));
-        dur=Math.floor(d/60)+'分'+String(d%60).padStart(2,'0')+'秒';
+        dur=Math.floor(d/60)+' min '+String(d%60).padStart(2,'0')+' sec';
       }
       st.replaceChildren();
-      [['飛行時間',dur],['最高高度',Number(s.max_alt||0).toFixed(1)+' m'],
-       ['みまわり地点',(s.wp_total||0)+' 地点'],['電池残量',s.battery!=null?s.battery+' %':'—']]
+      [['Flight time',dur],['Maximum altitude',Number(s.max_alt||0).toFixed(1)+' m'],
+       ['Patrol points',(s.wp_total||0)+' points'],['Battery remaining',s.battery!=null?s.battery+' %':'—']]
        .forEach(([label,value])=>{ const d=document.createElement('div'); d.append(document.createTextNode(label));
          const b=document.createElement('b'); b.textContent=value; d.appendChild(b); st.appendChild(d); });
       st.style.display='grid';
@@ -854,19 +854,19 @@
     go(6);
   }
 
-  // ---- 汎用ステップ移動 ----
+  // ---- General step navigation ----
   function go(n){
     document.getElementById('s'+cur).classList.remove('active');
     if(n>=2 && geo){ showPin(document.getElementById('addr').value, geo); showRoute(); }
     if(n===5){
       routeLayer_isServer=false;
-      const b=document.getElementById('btnStop');   // 次の飛行に備えて中止ボタンを戻す
-      if(b){ b.disabled=false; b.textContent='中止してすぐ戻す'; }
+      const b=document.getElementById('btnStop');   // Restore stop button for the next flight.
+      if(b){ b.disabled=false; b.textContent='Stop and return now'; }
     }
     cur=n; document.getElementById('s'+cur).classList.add('active'); window.scrollTo(0,0);
   }
 
-  // 起動時に状態を確認。飛行中ならリロード後でも⑤へ自動復帰する
+  // On startup, resume step 5 automatically if a flight is active.
   (async function(){
     try{
       const s=await api('/api/status'); updateConn(s);

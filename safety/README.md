@@ -1,32 +1,25 @@
-# safety/ — ③守る層の実装
+# `safety/` — Vehicle-side safety layer
 
-設計は [../docs/safety-design.md](../docs/safety-design.md)。ここは機体側(ArduPilot)の安全機構。
+See [the safety design](../docs/safety-design.md) for the rationale. This directory contains the ArduPilot-side safety mechanisms.
 
-| ファイル | 層/Step | 内容 |
+| File | Step | Purpose |
 |---|---|---|
-| `patrol_safety.parm` | Step1(設定) | 標準フェイルセーフ+ジオフェンス。異常→RTL/LAND を設定だけで成立 |
-| `patrol_safety.lua`  | Step2(Lua)  | 自作の離陸前チェック(aux-arm)＋飛行中監視(姿勢/電池/範囲→RTL) |
+| `patrol_safety.parm` | Step 1 (configuration) | Standard failsafes and geofence settings that map hazards to RTL or LAND |
+| `patrol_safety.lua` | Step 2 (Lua) | Custom pre-arm authorization plus in-flight attitude, battery, and range monitoring that can request RTL |
 
-## SITL での有効化手順
+## Enabling it in SITL
 
 ```bash
-# 1) スクリプトを SITL の scripts/ に置く（例）
-mkdir -p ~/GitHub/ardupilot/scripts
+# 1) Copy the script into SITL's scripts directory (example).
 cp safety/patrol_safety.lua ~/GitHub/ardupilot/scripts/
 
-# 2) SITL を起動して、設定を流し込む（MAVProxy から）
-#    param load でまとめて設定 → 反映のため再起動
-param load /full/path/to/safety/patrol_safety.parm
+# 2) Start SITL, then load the settings from MAVProxy.
+param load /absolute/path/to/safety/patrol_safety.parm
 reboot
 ```
 
-起動後、GCS に `PatrolSafety 0.1 loaded` が出れば Lua 有効。
-未アーム中に電池不足/位置未確定なら `PS: batt 20%<40%` / `no position (GPS/EKF)` の理由付きで**離陸がブロック**される。
-飛行中(AUTO/GUIDED)に姿勢/電池/範囲が閾値を超えると `PatrolSafety: out of range 60m>54m -> RTL` のように**自動で RTL** に切り替わる。
+After startup, `PatrolSafety 0.1 loaded` in the GCS confirms that Lua is active. While disarmed, inadequate battery or an unresolved position blocks takeoff with a reason such as `PS: batt 20%<40%` or `no position (GPS/EKF)`. During AUTO or GUIDED flight, crossing an attitude, battery, or range threshold automatically switches to RTL with a message such as `PatrolSafety: out of range 60m>54m -> RTL`.
 
-> GCS メッセージは短い ASCII に統一している。MAVLink STATUSTEXT が 50 バイト上限で、日本語(UTF-8)は
-> 途中切れ・文字化けするため。非エンジニア向けの日本語表示は Web UI 側の役割（機体側は技術メッセージ）。
+GCS messages are deliberately short, technical, and ASCII-only. MAVLink STATUSTEXT has a 50-byte limit, and multibyte text can be truncated or rendered incorrectly. Plain-English explanations for nontechnical users belong in the Web UI; vehicle-side messages remain technical.
 
-> 注: 機体側(ここ)は「電池・姿勢・GPS・範囲」といった**機体が知っている状態**を守る。
-> DID(人口集中地区)や建物高さなど**地図・法令の情報に基づく離陸前判定**は、
-> 計画側(Webバックエンド `src/` の飛行前チェック)で行う。役割を分けている。
+The vehicle-side layer protects state known by the vehicle: battery, attitude, GPS, and range. Map- and regulation-based preflight checks, such as densely inhabited districts (DID) and building height, belong to the planning layer in the `src/` web backend.

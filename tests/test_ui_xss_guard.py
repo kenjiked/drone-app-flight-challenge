@@ -10,9 +10,9 @@ class XssGuardTests(unittest.TestCase):
             source = handle.read()
         assignments = re.findall(r"(?:\w+\.)?innerHTML\s*=\s*([^;]+);", source, re.DOTALL)
         self.assertEqual(len(assignments), 3)
-        # 許容するのは空文字クリア2件と、固定文字列だけを連結したローディング表示1件。
+        # Allow two empty-string clears and one loading display built only from literals.
         clears = [rhs for rhs in assignments if rhs.strip() in ("''", '""')]
-        static = [rhs for rhs in assignments if "安全チェック中" in rhs]
+        static = [rhs for rhs in assignments if "Running safety checks" in rhs]
         self.assertEqual(len(clears), 2)
         self.assertEqual(len(static), 1)
         self.assertNotRegex(static[0], r"\b(res|data|message|detail|label|text)\b")

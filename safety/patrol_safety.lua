@@ -1,53 +1,54 @@
 --[[
-みまわり安全スクリプト (patrol_safety.lua) — ③守る層 Step2(Lua)
+Patrol safety script (patrol_safety.lua) — Safety layer, Step 2 (Lua)
 
-役割:
-  L1 離陸前(pre-arm)   : 電池・位置が不十分なら「離陸を止める」(aux-auth で arming をブロック)
-  L2 飛行中の常時監視  : 姿勢・電池・巡回範囲を監視し、危険なら自動で RTL(帰還)へフライトモードを切替
+Responsibilities:
+  L1 Pre-arm: block arming through aux-auth when battery or position is inadequate.
+  L2 In flight: monitor attitude, battery, and patrol range; switch to RTL when unsafe.
 
-設計根拠は docs/safety-design.md。ここは「親切版(自作条件)」の監視で、
-ArduPilot 標準のフェンス/バッテリ/GCS/EKF フェイルセーフ(設定=Step1)と一部重複する。
-独自の主な価値は姿勢異常を早期検出してRTLを要求する補助監視にある。
+See docs/safety-design.md for the rationale. This custom, user-friendly monitor
+partly overlaps ArduPilot's standard fence, battery, GCS, and EKF failsafes
+(configured in Step 1). Its main distinct value is supplemental early detection
+of abnormal attitude followed by an RTL request.
 
-使い方(SITL):
-  1) 機体パラメータ  SCR_ENABLE = 1
-  2) 本ファイルを SITL の scripts/ ディレクトリに置く
-  3) 再起動(reboot)。起動後 "PatrolSafety x.y loaded" が GCS に出れば有効
-  （範囲監視は FENCE_RADIUS を読むので、Step1の safety/patrol_safety.parm を先に入れると効く）
+Usage (SITL):
+  1) Set vehicle parameter SCR_ENABLE = 1.
+  2) Put this file in SITL's scripts/ directory.
+  3) Reboot. The script is active when "PatrolSafety x.y loaded" appears in the GCS.
+  Range monitoring reads FENCE_RADIUS, so load safety/patrol_safety.parm first.
 
-使用バインディングはすべて実在確認済み(libraries/AP_Scripting/docs/docs.lua)。
+All bindings used here were verified in libraries/AP_Scripting/docs/docs.lua.
 --]]
 
 local SCRIPT_NAME    = "PatrolSafety"
 local SCRIPT_VERSION = "0.1"
 
--- GCS メッセージ severity(重大度)
+-- GCS message severity
 local MAV_SEVERITY = { EMERGENCY=0, ALERT=1, CRITICAL=2, ERROR=3, WARNING=4, NOTICE=5, INFO=6, DEBUG=7 }
 
--- ArduCopter フライトモード番号(ArduCopter/mode.h)
+-- ArduCopter flight-mode numbers (ArduCopter/mode.h)
 local MODE_AUTO, MODE_GUIDED, MODE_RTL, MODE_LAND = 3, 4, 6, 9
 
--- ===== 調整パラメータ(v0.1 は定数。将来スクリプトパラメータ化してもよい) =====
-local ARM_MIN_BATT_PCT = 40     -- これ未満なら離陸させない(%)
-local FLY_LOW_BATT_PCT = 30     -- 飛行中これ未満で RTL(%)
-local ATT_LIMIT_DEG    = 45     -- ロール/ピッチがこれを超えたら RTL(度)
-local DIST_FRAC        = 0.9    -- ホームから FENCE_RADIUS*この割合 を超えたら RTL(標準フェンスより一歩手前で優しく)
-local LOOP_MS          = 1000   -- 監視周期(ms)
-local STARTUP_MS       = 15000  -- 起動直後は AP 初期化待ち(スパム防止)
-local ARM_BATT_UNKNOWN_FAIL = true   -- 将来パラメータ化: 離陸前の残量不明は拒否
-local FLY_BATT_UNKNOWN_WARN = true   -- 将来パラメータ化: 飛行中は1回警告、RTLしない
+-- ===== Tuning values (constants in v0.1; may become script parameters later) =====
+local ARM_MIN_BATT_PCT = 40     -- Block takeoff below this level (%)
+local FLY_LOW_BATT_PCT = 30     -- Request RTL below this level in flight (%)
+local ATT_LIMIT_DEG    = 45     -- Request RTL above this roll/pitch angle (degrees)
+local DIST_FRAC        = 0.9    -- RTL beyond this fraction of FENCE_RADIUS, before the standard fence
+local LOOP_MS          = 1000   -- Monitoring interval (ms)
+local STARTUP_MS       = 15000  -- Wait for AP initialization after startup to avoid spam
+local ARM_BATT_UNKNOWN_FAIL = true   -- Future parameter: reject unknown pre-arm battery level
+local FLY_BATT_UNKNOWN_WARN = true   -- Future parameter: warn once in flight; do not RTL
 
--- 実行時に一度だけ確保する
+-- Allocate these only once at runtime.
 local auth_id = arming:get_aux_auth_id()
-local FENCE_RADIUS = Parameter("FENCE_RADIUS")  -- Copter は常に存在
-local intervened = false        -- 今回の飛行で既に自動介入したか(RTLを毎秒撃たない)
+local FENCE_RADIUS = Parameter("FENCE_RADIUS")  -- Always present on Copter
+local intervened = false        -- Avoid sending RTL every second after intervening
 local batt_unknown_warned = false
 
--- ---- 危険時: RTL へ切替 ----
--- 注: GCS へ送る文字列は短い ASCII に統一する。
---   理由(1) MAVLink STATUSTEXT は 50 バイト上限 → 日本語(UTF-8マルチバイト)は途中切れする。
---   理由(2) GCS/ツールによっては非ASCIIを表示できず文字化けする。
--- 非エンジニア向けの日本語表示は Web UI 側の役割(設計の役割分担)。ここは機体側の技術メッセージ。
+-- ---- Switch to RTL when unsafe ----
+-- Keep GCS text short and ASCII-only.
+-- Reason 1: MAVLink STATUSTEXT is limited to 50 bytes; multibyte text can be cut.
+-- Reason 2: some GCS applications and tools cannot display non-ASCII reliably.
+-- Plain-English guidance belongs in the Web UI; these are technical vehicle messages.
 local function trigger_rtl(reason)
   gcs:send_text(MAV_SEVERITY.WARNING,
     string.format("%s: %s -> RTL", SCRIPT_NAME, reason))
@@ -58,12 +59,12 @@ local function trigger_rtl(reason)
   end
 end
 
--- ---- L1: 離陸前チェック(未アーム中に毎周期報告) ----
+-- ---- L1: pre-arm check (reported every cycle while disarmed) ----
 local function pre_arm_report()
   local ok = true
   local reasons = {}
 
-  -- 電池残量(取得できた時だけ判定。容量未設定なら標準チェックに委ねる)
+  -- Battery level (evaluate when available; otherwise defer to standard checks)
   local pct = battery:capacity_remaining_pct(0)
   if not pct and ARM_BATT_UNKNOWN_FAIL then
     ok = false
@@ -73,7 +74,7 @@ local function pre_arm_report()
     reasons[#reasons+1] = string.format("batt %d%%<%d%%", pct, ARM_MIN_BATT_PCT)
   end
 
-  -- 位置推定が確定しているか(ヌル島=中心(0,0)で飛ぶ事故を防ぐ)
+  -- Confirm position estimate to prevent accidental flight around Null Island (0,0)
   local loc = ahrs:get_location()
   if not loc then
     ok = false
@@ -83,20 +84,20 @@ local function pre_arm_report()
   if ok then
     arming:set_aux_auth_passed(auth_id)
   else
-    -- "Arm: " は ArduPilot が前置。ASCII短文で 50 バイト制限内に収める(先頭 "PS:" が本スクリプト印)
+    -- ArduPilot prepends "Arm: "; keep the PS-tagged ASCII text within 50 bytes.
     arming:set_aux_auth_failed(auth_id, "PS: " .. table.concat(reasons, " / "))
   end
 end
 
--- ---- L2: 飛行中の監視 ----
+-- ---- L2: in-flight monitoring ----
 local function in_flight_monitor()
-  -- 我々の自動巡回(AUTO/GUIDED)の時だけ介入する。
-  -- 操縦者や標準FSが既に RTL/LAND 等へ切替えていたら邪魔しない。
+  -- Intervene only during this application's automated patrol (AUTO/GUIDED).
+  -- Do not interfere after a pilot or standard failsafe has selected RTL/LAND.
   local mode = vehicle:get_mode()
   if mode ~= MODE_AUTO and mode ~= MODE_GUIDED then return end
   if intervened then return end
 
-  -- 姿勢(ロール/ピッチ)の乱れ
+  -- Attitude disturbance (roll/pitch)
   local roll  = math.abs(math.deg(ahrs:get_roll_rad()))
   local pitch = math.abs(math.deg(ahrs:get_pitch_rad()))
   if roll > ATT_LIMIT_DEG or pitch > ATT_LIMIT_DEG then
@@ -104,7 +105,7 @@ local function in_flight_monitor()
     return
   end
 
-  -- 電池(親切版: 標準の電圧FSより早めに帰す)
+  -- Battery: return earlier than the standard voltage failsafe.
   local pct = battery:capacity_remaining_pct(0)
   if not pct and FLY_BATT_UNKNOWN_WARN and not batt_unknown_warned then
     gcs:send_text(MAV_SEVERITY.WARNING, "PatrolSafety: batt unknown")
@@ -114,13 +115,13 @@ local function in_flight_monitor()
     return
   end
 
-  -- 範囲: ホーム(=巡回中心)からの距離が フェンス半径*DIST_FRAC を超えたら一歩手前で帰す
+  -- Range: return before the standard fence at FENCE_RADIUS * DIST_FRAC from home.
   local fr = FENCE_RADIUS:get()
   if fr and fr > 0 then
     local home = ahrs:get_home()
     local loc  = ahrs:get_location()
     if home and loc then
-      local d = home:get_distance(loc)   -- 水平距離(m)
+      local d = home:get_distance(loc)   -- Horizontal distance (m)
       if d > fr * DIST_FRAC then
         trigger_rtl(string.format("out of range %.0fm>%.0fm", d, fr * DIST_FRAC))
         return
@@ -129,10 +130,10 @@ local function in_flight_monitor()
   end
 end
 
--- ---- メインループ ----
+-- ---- Main loop ----
 local function update()
   if not arming:is_armed() then
-    intervened = false          -- 着地・ディスアームで次の飛行に備えてリセット
+    intervened = false          -- Reset after landing/disarm for the next flight
     batt_unknown_warned = false
     pre_arm_report()
   else
@@ -141,7 +142,7 @@ local function update()
   return update, LOOP_MS
 end
 
--- ---- 起動 ----
+-- ---- Startup ----
 if not auth_id then
   gcs:send_text(MAV_SEVERITY.ERROR, SCRIPT_NAME .. ": no aux_auth id (ARMING_CHECK)")
   return
