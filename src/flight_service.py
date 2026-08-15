@@ -283,21 +283,8 @@ class FlightManager(object):
         # Location-based checks run after the address is resolved.
         if lat is not None and lon is not None:
             lat = float(lat); lon = float(lon)
-            near = geo_safety.nearest_airport(lat, lon)
-            if near:
-                aname, adist = near
-                airport_ok = adist >= geo_safety.AIRPORT_WARN_M
-                checks["airport"] = {
-                    "ok": airport_ok, "level": "warn",
-                    "label": "No airport is nearby" if airport_ok else "An airport is nearby",
-                    "detail": ("Nearest airport (%s) is about %.1f km away" % (aname, adist / 1000.0))
-                        if airport_ok else
-                        ("Airport %s is about %.1f km away — permission may be required nearby"
-                         % (aname, adist / 1000.0)),
-                }
-                order.append("airport")
-
-            # Fetch rail, power, populated facilities, and heritage/sensitive sites in one OSM query.
+            # Fetch airports, rail, power, populated facilities, and sensitive sites
+            # in one OSM query. Airport coverage uses a 20 km radius in that query.
             # On failure, use bundled rail samples and explicitly mark other data unverified.
             pts = zone_points or [[lat, lon]]
             search_r = max(300.0, corner_m + 200.0)
@@ -305,6 +292,42 @@ class FlightManager(object):
                 hz = geo_safety.osm_hazards_near(pts, lat, lon, search_r)
             except Exception:
                 hz = None
+
+            if hz is None:
+                # The bundled list is Japan-only and can warn, but cannot establish
+                # that an airport is absent. Failed global lookup is always UNKNOWN.
+                sample = geo_safety.nearest_bundled_airport(lat, lon)
+                sample_warning = sample and sample[1] < geo_safety.AIRPORT_WARN_M
+                checks["airport"] = {
+                    "ok": False, "level": "block", "status": "UNKNOWN",
+                    "label": "Airport proximity could not be checked",
+                    "detail": ("[SAMPLE — UNVERIFIED] airport %s is about %.1f km away; "
+                               "global airport data could not be checked"
+                               % (sample[0], sample[1] / 1000.0))
+                        if sample_warning else
+                        "Global airport data could not be checked. Do not assume the route is clear.",
+                }
+            else:
+                near = hz.get("airport")
+                if near is None:
+                    checks["airport"] = {
+                        "ok": True, "level": "warn",
+                        "label": "No airport is nearby",
+                        "detail": "No aerodrome or heliport within %d km (OpenStreetMap)"
+                                  % round(geo_safety.AIRPORT_SEARCH_M / 1000.0),
+                    }
+                else:
+                    aname, adist = near
+                    airport_ok = adist > geo_safety.AIRPORT_WARN_M
+                    checks["airport"] = {
+                        "ok": airport_ok, "level": "warn",
+                        "label": "No airport is nearby" if airport_ok else "An airport is nearby",
+                        "detail": ("Nearest airport (%s) is about %.1f km away" %
+                                   (aname, adist / 1000.0)) if airport_ok else
+                                  ("Airport %s is about %.1f km away — permission may be required nearby"
+                                   % (aname, adist / 1000.0)),
+                    }
+            order.append("airport")
 
             # Combine bundled sensitive/heritage sites with OSM data.
             hit = geo_safety.zones_hit(zone_route)

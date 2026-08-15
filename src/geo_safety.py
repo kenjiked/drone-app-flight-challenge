@@ -4,7 +4,7 @@
 
 Collects the real checks used by precheck:
   - Fence compatibility (A): patrol corners fit within the vehicle geofence.
-  - Airport/airspace proximity (B): Haversine distance to bundled major airports.
+  - Airport/airspace proximity (B): OSM aerodromes and heliports near the route.
   - No-fly zones (D): intersection with bundled sample restricted polygons.
 
 The bundled dataset is intentionally minimal but adequate for the demo. Building
@@ -21,8 +21,12 @@ FENCE_FRAC = 0.9
 
 # Airport proximity warning threshold [m], a demo proxy for real airspace classes.
 AIRPORT_WARN_M = 5000.0
+# Airport search radius [m] used inside the shared Overpass hazard query.
+AIRPORT_SEARCH_M = 20000.0
 
-# --- Major airports (name, latitude, longitude); minimal demo dataset ---
+# --- Major Japanese airports (name, latitude, longitude); demo-only data ---
+# This Japan-only list may add a nearby-airport warning when Overpass is unavailable.
+# It must never be used as evidence that no airport is nearby.
 AIRPORTS = [
     ("Tokyo Haneda", 35.5494, 139.7798),
     ("Narita", 35.7720, 140.3929),
@@ -153,8 +157,8 @@ def safe_return_limit_m(endurance_s, cruise_mps, reserve_frac=0.4):
     return min(VLOS_WARN_M, batt_return_m) * FENCE_FRAC
 
 
-def nearest_airport(lat, lon):
-    """Return the nearest airport as (name, distance_m), or None."""
+def nearest_bundled_airport(lat, lon):
+    """Return the nearest demo airport for warning-only fallback use."""
     best = None
     for name, alat, alon in AIRPORTS:
         d = haversine_m(lat, lon, alat, alon)
@@ -302,7 +306,7 @@ def railway_near_online(points, center_lat, center_lon, radius_m, timeout=8):
 
 
 def osm_hazards_near(points, center_lat, center_lon, radius_m, timeout=8):
-    """Fetch rail, power lines, and populated facilities in one Overpass query.
+    """Fetch airports and other route hazards in one Overpass query.
 
     Return the nearest (name, distance_m) per category, omitting absent categories.
     Exclude subways/tunnels. Raise on failure so the caller can use fallback data.
@@ -313,6 +317,8 @@ def osm_hazards_near(points, center_lat, center_lon, radius_m, timeout=8):
 
     r = max(200, int(radius_m))
     around = "(around:%d,%f,%f)" % (r, center_lat, center_lon)
+    airport_around = "(around:%d,%f,%f)" % (
+        int(AIRPORT_SEARCH_M), center_lat, center_lon)
     amen = '"amenity"~"^(school|kindergarten|hospital|college|university)$"'
     # Heritage/sensitive sites: castles, palaces, forts, walls, archaeology, and military.
     hist = '"historic"~"^(castle|palace|fort|citywalls|city_gate|archaeological_site)$"'
@@ -324,8 +330,9 @@ def osm_hazards_near(points, center_lat, center_lon, radius_m, timeout=8):
         "nwr[%s]%s;"
         'nwr["heritage"]%s;'
         'nwr["military"]%s;way["landuse"="military"]%s;'
+        'nwr["aeroway"~"^(aerodrome|heliport)$"]%s;'
         ");out geom;" % (timeout, around, around, amen, around, amen, around,
-                         hist, around, around, around, around)
+                         hist, around, around, around, around, airport_around)
     )
     data = _parse.urlencode({"data": query}).encode()
     req = _req.Request("https://overpass-api.de/api/interpreter", data=data,
@@ -336,7 +343,10 @@ def osm_hazards_near(points, center_lat, center_lon, radius_m, timeout=8):
     res = {}
     for el in obj.get("elements", []):
         tags = el.get("tags", {})
-        if "railway" in tags:
+        if tags.get("aeroway") in ("aerodrome", "heliport"):
+            cat = "airport"
+            name = tags.get("name") or tags.get("iata") or tags.get("icao") or tags["aeroway"]
+        elif "railway" in tags:
             if tags.get("tunnel") in ("yes", "building_passage") or tags.get("location") == "underground":
                 continue
             cat, name = "railway", (tags.get("name") or "railway")
