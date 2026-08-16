@@ -595,22 +595,18 @@
       }
       btn.disabled=!res.ok;
       btn.textContent=res.ok?'Checks passed — continue':'⚠ Review the plan';
-      mockEvaluate(box, side, alt);   // Keep building/terrain evaluation explicitly mocked.
+      mockEvaluate(box, side, alt);   // Keep terrain evaluation explicitly mocked.
     }catch(e){
       box.replaceChildren(); const err=document.createElement('div'); err.className='err';
       err.textContent='Checks failed: '+e.message; box.appendChild(err);
     }
   }
 
-  // Mock checks requiring large datasets: building height and terrain AGL.
+  // Terrain AGL still requires a large elevation dataset and remains mocked.
   // Fence, airport, and DID checks above are live. This animation previews the
   // intended experience and never affects flight clearance.
   function buildMockChecks(side, alt){
-    const bOk = alt >= 30;   // Make the mock result respond to altitude.
     return [
-      { label: bOk ? 'The route is above nearby buildings' : 'The route may be below nearby buildings', ok: bOk,
-        detail: bOk ? ('The '+alt+' m patrol altitude is assumed to clear nearby buildings')
-                    : ('Nearby buildings are assumed to reach 30 m; increasing '+alt+' m would be safer') },
       { label:'Terrain variation is acceptable', ok:true,
         detail:'Terrain is assumed to be gentle enough to maintain altitude above ground' },
     ];

@@ -8,12 +8,14 @@ Collects the real checks used by precheck:
   - No-fly zones (D): intersection with bundled sample restricted polygons.
 
 The bundled dataset is intentionally minimal but adequate for the demo. Building
-height and terrain AGL are excluded because they require substantial datasets.
-See docs/safety-design.md section 8.
+height is obtained from the shared OpenStreetMap query. Terrain AGL is excluded
+because it requires a substantial elevation dataset. See docs/safety-design.md.
 """
 from __future__ import print_function
 
 import math
+import re
+import logging
 
 # Match safety/patrol_safety.parm; Lua intervenes early at FENCE_RADIUS * 0.9.
 FENCE_RADIUS_M = 150.0
@@ -59,6 +61,89 @@ VLOS_WARN_M = 200.0
 
 # Proximity warning [m] for heritage and sensitive sites; inside a site is 0 m.
 CULTURE_WARN_M = 50.0
+
+# Required vertical margin above the tallest mapped building [m].
+BUILDING_CLEARANCE_M = 10.0
+# Building geometry is not needed, and only buildings close to the route matter.
+BUILDING_SEARCH_M = 150.0
+
+# Keep the Overpass server-side and client-side deadlines aligned.
+OVERPASS_TIMEOUT_S = 20
+OVERPASS_TOTAL_TIMEOUT_S = 45
+OVERPASS_ENDPOINTS = (
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.osm.ch/api/interpreter",
+)
+OVERPASS_TRANSIENT_HTTP_CODES = frozenset((429, 502, 503, 504))
+
+_LOG = logging.getLogger(__name__)
+
+_HEIGHT_RE = re.compile(
+    r"^\s*(\d+(?:\.\d+)?)\s*(m|metre|metres|meter|meters|ft|feet|foot|')?\s*$",
+    re.IGNORECASE)
+_LEVELS_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*$")
+
+
+def _fetch_overpass_json(data, timeout):
+    """Fetch JSON from the first available mirror within the total deadline."""
+    import json as _json
+    import socket as _socket
+    import time as _time
+    import urllib.error as _error
+    import urllib.request as _req
+
+    started = _time.monotonic()
+    last_error = None
+    for attempt, endpoint in enumerate(OVERPASS_ENDPOINTS):
+        remaining = OVERPASS_TOTAL_TIMEOUT_S - (_time.monotonic() - started)
+        if remaining <= 0:
+            break
+        req = _req.Request(endpoint, data=data,
+                           headers={"User-Agent": "drone-app-flight-challenge/1.0"})
+        try:
+            with _req.urlopen(req, timeout=min(timeout, remaining)) as resp:
+                obj = _json.loads(resp.read().decode("utf-8"))
+            _LOG.info("Overpass request succeeded: endpoint=%s retries=%d",
+                      endpoint, attempt)
+            return obj
+        except _error.HTTPError as exc:
+            if exc.code not in OVERPASS_TRANSIENT_HTTP_CODES:
+                raise
+            last_error = exc
+        except (_socket.timeout, _error.URLError) as exc:
+            last_error = exc
+
+    if last_error is not None:
+        raise last_error
+    raise _socket.timeout("Overpass total timeout exceeded")
+
+
+def normalize_building_height(tags):
+    """Return (height_m, estimated), or (None, False) when not interpretable.
+
+    An explicit height takes precedence. Levels are used only when height is
+    absent, at 3.0 m per level. Invalid explicit heights never fall back to
+    levels because doing so could understate the mapped height.
+    """
+    raw_height = tags.get("height")
+    if raw_height is not None:
+        match = _HEIGHT_RE.match(str(raw_height))
+        if not match:
+            return None, False
+        value = float(match.group(1))
+        unit = (match.group(2) or "m").lower()
+        if unit in ("ft", "feet", "foot", "'"):
+            value *= 0.3048
+        return value, False
+
+    raw_levels = tags.get("building:levels")
+    if raw_levels is None:
+        return None, False
+    match = _LEVELS_RE.match(str(raw_levels))
+    if not match:
+        return None, False
+    return float(match.group(1)) * 3.0, True
 
 # Weather warning thresholds: wind [m/s], gust [m/s], precipitation [mm].
 WIND_WARN_MS = 5.0
@@ -263,14 +348,13 @@ def _min_dist_to_line(points, line):
     return best
 
 
-def railway_near_online(points, center_lat, center_lon, radius_m, timeout=8):
+def railway_near_online(points, center_lat, center_lon, radius_m,
+                        timeout=OVERPASS_TIMEOUT_S):
     """Fetch railways from OSM Overpass and return nearest (name, distance_m).
 
     Return None when no railway is within the radius. Raise on fetch failure so
     the caller can fall back to bundled samples.
     """
-    import json as _json
-    import urllib.request as _req
     import urllib.parse as _parse
 
     r = max(200, int(radius_m))
@@ -281,10 +365,7 @@ def railway_near_online(points, center_lat, center_lon, radius_m, timeout=8):
         "(around:%d,%f,%f););out geom tags;" % (timeout, r, center_lat, center_lon)
     )
     data = _parse.urlencode({"data": query}).encode()
-    req = _req.Request("https://overpass-api.de/api/interpreter", data=data,
-                       headers={"User-Agent": "drone-app-flight-challenge/1.0"})
-    with _req.urlopen(req, timeout=timeout) as resp:
-        obj = _json.loads(resp.read().decode("utf-8"))
+    obj = _fetch_overpass_json(data, timeout)
 
     best = None
     for el in obj.get("elements", []):
@@ -305,18 +386,19 @@ def railway_near_online(points, center_lat, center_lon, radius_m, timeout=8):
     return best   # None means no railway within the radius.
 
 
-def osm_hazards_near(points, center_lat, center_lon, radius_m, timeout=8):
-    """Fetch airports and other route hazards in one Overpass query.
+def osm_hazards_near(points, center_lat, center_lon, radius_m,
+                     timeout=OVERPASS_TIMEOUT_S):
+    """Fetch airports, buildings, and other route hazards in one Overpass query.
 
     Return the nearest (name, distance_m) per category, omitting absent categories.
     Exclude subways/tunnels. Raise on failure so the caller can use fallback data.
     """
-    import json as _json
-    import urllib.request as _req
     import urllib.parse as _parse
 
     r = max(200, int(radius_m))
     around = "(around:%d,%f,%f)" % (r, center_lat, center_lon)
+    building_around = "(around:%d,%f,%f)" % (
+        int(BUILDING_SEARCH_M), center_lat, center_lon)
     airport_around = "(around:%d,%f,%f)" % (
         int(AIRPORT_SEARCH_M), center_lat, center_lon)
     amen = '"amenity"~"^(school|kindergarten|hospital|college|university)$"'
@@ -331,18 +413,35 @@ def osm_hazards_near(points, center_lat, center_lon, radius_m, timeout=8):
         'nwr["heritage"]%s;'
         'nwr["military"]%s;way["landuse"="military"]%s;'
         'nwr["aeroway"~"^(aerodrome|heliport)$"]%s;'
-        ");out geom;" % (timeout, around, around, amen, around, amen, around,
-                         hist, around, around, around, around, airport_around)
+        ")->.route_hazards;"
+        '(nwr["building"]%s;)->.nearby_buildings;'
+        ".route_hazards out geom;"
+        ".nearby_buildings out tags center;"
+        % (timeout, around, around, amen, around, amen, around,
+           hist, around, around, around, around, airport_around, building_around)
     )
     data = _parse.urlencode({"data": query}).encode()
-    req = _req.Request("https://overpass-api.de/api/interpreter", data=data,
-                       headers={"User-Agent": "drone-app-flight-challenge/1.0"})
-    with _req.urlopen(req, timeout=timeout) as resp:
-        obj = _json.loads(resp.read().decode("utf-8"))
+    obj = _fetch_overpass_json(data, timeout)
 
     res = {}
-    for el in obj.get("elements", []):
+    buildings = {"count": 0, "unknown_count": 0, "max_height_m": None,
+                 "estimated": False, "name": None}
+    seen_buildings = set()
+    for element_index, el in enumerate(obj.get("elements", [])):
         tags = el.get("tags", {})
+        if "building" in tags:
+            building_key = (el.get("type"), el.get("id", element_index))
+            if building_key not in seen_buildings:
+                seen_buildings.add(building_key)
+                buildings["count"] += 1
+                height_m, estimated = normalize_building_height(tags)
+                if height_m is None:
+                    buildings["unknown_count"] += 1
+                elif (buildings["max_height_m"] is None or
+                      height_m > buildings["max_height_m"]):
+                    buildings["max_height_m"] = height_m
+                    buildings["estimated"] = estimated
+                    buildings["name"] = tags.get("name") or "building"
         if tags.get("aeroway") in ("aerodrome", "heliport"):
             cat = "airport"
             name = tags.get("name") or tags.get("iata") or tags.get("icao") or tags["aeroway"]
@@ -368,6 +467,7 @@ def osm_hazards_near(points, center_lat, center_lon, radius_m, timeout=8):
         cur = res.get(cat)
         if cur is None or d < cur[1]:
             res[cat] = (name, d)
+    res["buildings"] = buildings
     return res
 
 

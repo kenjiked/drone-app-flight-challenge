@@ -283,8 +283,8 @@ class FlightManager(object):
         # Location-based checks run after the address is resolved.
         if lat is not None and lon is not None:
             lat = float(lat); lon = float(lon)
-            # Fetch airports, rail, power, populated facilities, and sensitive sites
-            # in one OSM query. Airport coverage uses a 20 km radius in that query.
+            # Fetch airports, buildings, rail, power, populated facilities, and
+            # sensitive sites in one OSM query. Airports use a 20 km radius.
             # On failure, use bundled rail samples and explicitly mark other data unverified.
             pts = zone_points or [[lat, lon]]
             search_r = max(300.0, corner_m + 200.0)
@@ -328,6 +328,43 @@ class FlightManager(object):
                                    % (aname, adist / 1000.0)),
                     }
             order.append("airport")
+
+            if hz is None:
+                checks["building"] = {
+                    "ok": False, "level": "block", "status": "UNKNOWN",
+                    "label": "Building heights could not be checked",
+                    "detail": "OpenStreetMap building data could not be checked. Do not assume the route is clear.",
+                }
+            else:
+                buildings = hz.get("buildings", {})
+                unknown_count = buildings.get("unknown_count", 0)
+                max_height = buildings.get("max_height_m")
+                if unknown_count:
+                    checks["building"] = {
+                        "ok": False, "level": "block", "status": "UNKNOWN",
+                        "label": "Some nearby building heights are unknown",
+                        "detail": "%d nearby building%s had no interpretable height. Do not assume the route is clear."
+                                  % (unknown_count, "" if unknown_count == 1 else "s"),
+                    }
+                elif max_height is None:
+                    checks["building"] = {
+                        "ok": True, "level": "warn",
+                        "label": "No mapped building is near the route",
+                        "detail": "No building within %dm (OpenStreetMap)"
+                                  % round(geo_safety.BUILDING_SEARCH_M),
+                    }
+                else:
+                    margin = alt_m - max_height
+                    building_ok = margin >= geo_safety.BUILDING_CLEARANCE_M
+                    estimate = "estimated from building levels; " if buildings.get("estimated") else ""
+                    checks["building"] = {
+                        "ok": building_ok, "level": "warn",
+                        "label": "The route clears nearby buildings" if building_ok
+                                 else "The route is too close to a nearby building height",
+                        "detail": ("Tallest mapped building is %.1f m (%sflight margin %.1f m; %.1f m required)"
+                                   % (max_height, estimate, margin, geo_safety.BUILDING_CLEARANCE_M)),
+                    }
+            order.append("building")
 
             # Combine bundled sensitive/heritage sites with OSM data.
             hit = geo_safety.zones_hit(zone_route)
