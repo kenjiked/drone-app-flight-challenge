@@ -49,6 +49,11 @@ CLIMB_SPEED_MPS = 2.5    # Climb speed used for estimates (m/s).
 ENDURANCE_S = 720.0      # Estimated total battery endurance (s), about 12 minutes.
 NUM_CORNERS = 4          # Number of square corners (patrol points).
 
+# Live return-energy thresholds. A margin of 1.0 is the nominal energy needed
+# to fly horizontally home and descend from the current altitude.
+RETURN_MARGIN_WARN = 1.5
+RETURN_MARGIN_RTL = 1.2
+
 
 def _clean_corners(corners):
     """Validate UI polygon vertices and return float pairs for 3+ points, else None."""
@@ -75,6 +80,8 @@ class FlightManager(object):
         self._sitl = None
         self._vehicle = None
         self._telemetry_failures = {}
+        self._return_margin_band = None
+        self._return_margin_rtl_requested = False
         self._state = self._initial_state()
 
     # ------------------------------------------------------------------ State
@@ -111,6 +118,8 @@ class FlightManager(object):
             "attitude_ok": None,    # Whether attitude is within the safe range
             "in_range": None,       # Whether the vehicle is inside the patrol range
             "battery_ok": None,     # Whether battery level is safe
+            "return_margin": None,  # Remaining-flight-time / estimated return time
+            "return_margin_ok": None,  # True/False, or None when it cannot be assessed
             "error": None,
             "started_at": None,
             "finished_at": None,
@@ -241,9 +250,9 @@ class FlightManager(object):
         checks = {
             "battery": {
                 "ok": batt_ok, "level": "block",
-                "label": "Enough battery, including the trip home" if batt_ok
-                         else "Not enough battery for the trip home",
-                "detail": "About %d min for the patrol and return / about %d min endurance (%d%% used, with margin)" % (
+                "label": "The planned battery estimate is within the limit" if batt_ok
+                         else "The planned battery estimate exceeds the limit",
+                "detail": "Planned estimate: about %d min for the patrol and return / about %d min nominal endurance (%d%% used)" % (
                     round(est_time / 60), round(ENDURANCE_S / 60),
                     round(est_time / ENDURANCE_S * 100)),
             },
@@ -546,6 +555,8 @@ class FlightManager(object):
                     (self._thread is not None and self._thread.is_alive()):
                 raise RuntimeError("A flight is already in progress")
             self._stop_flag = False
+            self._return_margin_band = None
+            self._return_margin_rtl_requested = False
             self._state = self._initial_state()
             self._state.update(side_m=float(side_m), alt_m=float(alt_m), address=address,
                                lat=lat, lon=lon, phase="geocoding", message="Getting ready...",
@@ -875,8 +886,53 @@ class FlightManager(object):
             stamps[name] = now
         updates["telemetry_updated_at"] = stamps
         self._set(**updates)
+        self._monitor_return_margin(vehicle, updates)
         for name in failed:
             self._add_event(4, "Could not read %s telemetry three times in a row" % name)
+
+    def _monitor_return_margin(self, vehicle, telemetry):
+        """Assess measured battery against the current horizontal-and-descent trip home."""
+        state = self.snapshot()
+        level = telemetry.get("battery")
+        lat = telemetry.get("veh_lat")
+        lon = telemetry.get("veh_lon")
+        alt = telemetry.get("alt")
+        home_lat = state.get("home_lat")
+        home_lon = state.get("home_lon")
+
+        if None in (level, lat, lon, alt, home_lat, home_lon):
+            margin = None
+            margin_ok = None
+            band = "unknown"
+        else:
+            horizontal_m = geo_safety.haversine_m(lat, lon, home_lat, home_lon)
+            time_to_home_s = (horizontal_m / CRUISE_SPEED_MPS +
+                              max(0.0, float(alt)) / CLIMB_SPEED_MPS)
+            # At the home point on the ground, no return energy is required.
+            time_to_home_s = max(time_to_home_s, 0.001)
+            remaining_flight_s = ENDURANCE_S * max(0.0, float(level)) / 100.0
+            margin = remaining_flight_s / time_to_home_s
+            margin_ok = margin >= RETURN_MARGIN_WARN
+            band = ("rtl" if margin < RETURN_MARGIN_RTL else
+                    "warn" if margin < RETURN_MARGIN_WARN else "ok")
+
+        self._set(return_margin=margin, return_margin_ok=margin_ok)
+
+        if band != self._return_margin_band:
+            if band == "unknown":
+                self._add_event(4, "Return margin cannot be checked")
+            elif band == "warn":
+                self._add_event(4, "Return margin is getting low")
+            elif band == "rtl":
+                self._add_event(3, "Return margin is too low; requesting RTL")
+            self._return_margin_band = band
+
+        # Unknown telemetry is deliberately fail-closed in the UI, but it is not
+        # enough evidence by itself to command an automatic return.
+        if (band == "rtl" and bool(vehicle.armed) and
+                not self._return_margin_rtl_requested):
+            self._return_margin_rtl_requested = True
+            _wait_mode(vehicle, "RTL")
 
     def _cleanup(self):
         v = self._vehicle

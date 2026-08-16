@@ -250,6 +250,7 @@
           <span class="chip wait" id="chipAtt">Attitude —</span>
           <span class="chip wait" id="chipRange">Safe area —</span>
           <span class="chip wait" id="chipBatt">Battery —</span>
+          <span class="chip wait" id="chipReturn">Return margin —</span>
         </div>
         <div class="tele">
           <div>Mode<b id="teleMode">—</b></div>
@@ -678,6 +679,7 @@
       setChip('chipAtt','Attitude', s.attitude_ok);
       setChip('chipRange','Safe area', s.in_range);
       setChip('chipBatt','Battery', s.battery_ok);
+      setReturnMarginChip(s.return_margin_ok);
 
       document.getElementById('teleMode').textContent=modeLabel(s.mode);
       document.getElementById('teleAlt').textContent=(s.alt!=null?s.alt.toFixed(1)+' m':'—');
@@ -793,6 +795,13 @@
     if(ok===true){ el.className='chip'; el.textContent=label+' OK'; }
     else if(ok===false){ el.className='chip bad'; el.textContent=label+' — check'; }
     else{ el.className='chip wait'; el.textContent=label+' —'; }
+  }
+
+  function setReturnMarginChip(ok){
+    const el=document.getElementById('chipReturn');
+    if(ok===true){ el.className='chip'; el.textContent='Enough battery to get home'; }
+    else if(ok===false){ el.className='chip bad'; el.textContent='Battery may not be enough to get home'; }
+    else{ el.className='chip wait'; el.textContent='Return margin cannot be checked'; }
   }
 
   function showDone(s){
