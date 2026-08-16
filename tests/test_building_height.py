@@ -77,6 +77,48 @@ class BuildingPrecheckTests(unittest.TestCase):
         self.assertEqual(building["level"], "block")
         self.assertNotIn("route clears", building["label"].lower())
 
+    def test_partial_unknown_heights_warn_without_blocking(self):
+        hazards = {"buildings": {"count": 38, "unknown_count": 23,
+                                  "max_height_m": 45.0, "estimated": False,
+                                  "name": "Known Tower"}}
+        result, _ = self.precheck(hazards=hazards, altitude=60)
+        building = result["checks"]["building"]
+        self.assertTrue(building["ok"])
+        self.assertEqual(building["level"], "warn")
+        self.assertNotEqual(building.get("status"), "UNKNOWN")
+        self.assertIn("23 of 38 buildings have no height data", building["detail"])
+
+    def test_all_unknown_heights_warn_without_blocking(self):
+        hazards = {"buildings": {"count": 12, "unknown_count": 12,
+                                  "max_height_m": None, "estimated": False,
+                                  "name": None}}
+        result, _ = self.precheck(hazards=hazards, altitude=20)
+        building = result["checks"]["building"]
+        self.assertTrue(building["ok"])
+        self.assertEqual(building["level"], "warn")
+        self.assertNotEqual(building.get("status"), "UNKNOWN")
+        self.assertIn("12 nearby buildings", building["detail"])
+
+    def test_known_building_above_altitude_still_warns(self):
+        hazards = {"buildings": {"count": 2, "unknown_count": 1,
+                                  "max_height_m": 35.0, "estimated": False,
+                                  "name": "Known Tower"}}
+        result, _ = self.precheck(hazards=hazards, altitude=20)
+        building = result["checks"]["building"]
+        self.assertFalse(building["ok"])
+        self.assertEqual(building["level"], "warn")
+        self.assertIn("35.0 m", building["detail"])
+
+    def test_no_nearby_buildings_is_ok(self):
+        hazards = {"buildings": {"count": 0, "unknown_count": 0,
+                                  "max_height_m": None, "estimated": False,
+                                  "name": None}}
+        result, _ = self.precheck(hazards=hazards, altitude=20)
+        building = result["checks"]["building"]
+        self.assertTrue(building["ok"])
+        self.assertEqual(building["level"], "warn")
+        self.assertIn("No building", building["detail"])
+
     def test_precheck_uses_one_overpass_round_trip(self):
         result, overpass = self.precheck(hazards={})
         self.assertIn("building", result["checks"])

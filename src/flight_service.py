@@ -387,13 +387,15 @@ class FlightManager(object):
                 }
             else:
                 buildings = hz.get("buildings", {})
+                building_count = buildings.get("count", 0)
                 unknown_count = buildings.get("unknown_count", 0)
                 max_height = buildings.get("max_height_m")
-                if unknown_count:
+                if max_height is None and building_count:
                     checks["building"] = {
-                        "ok": False, "level": "block", "status": "UNKNOWN",
-                        "label": "Some nearby building heights are unknown",
-                        "detail": "%d nearby building%s had no interpretable height. Do not assume the route is clear."
+                        "ok": True, "level": "warn",
+                        "label": "Nearby building heights could not be confirmed",
+                        "detail": ("No building height data is available for %d nearby building%s; "
+                                   "heights could not be confirmed")
                                   % (unknown_count, "" if unknown_count == 1 else "s"),
                     }
                 elif max_height is None:
@@ -407,12 +409,16 @@ class FlightManager(object):
                     margin = alt_m - max_height
                     building_ok = margin >= geo_safety.BUILDING_CLEARANCE_M
                     estimate = "estimated from building levels; " if buildings.get("estimated") else ""
+                    unknown_detail = ("; %d of %d buildings have no height data"
+                                      % (unknown_count, building_count)) if unknown_count else ""
                     checks["building"] = {
                         "ok": building_ok, "level": "warn",
                         "label": "The route clears nearby buildings" if building_ok
                                  else "The route is too close to a nearby building height",
-                        "detail": ("Tallest mapped building is %.1f m (%sflight margin %.1f m; %.1f m required)"
-                                   % (max_height, estimate, margin, geo_safety.BUILDING_CLEARANCE_M)),
+                        "detail": ("Tallest known building nearby is %.1f m "
+                                   "(%sflight margin %.1f m; %.1f m required)%s"
+                                   % (max_height, estimate, margin,
+                                      geo_safety.BUILDING_CLEARANCE_M, unknown_detail)),
                     }
             order.append("building")
 
