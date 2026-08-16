@@ -82,9 +82,6 @@
   .spin { flex:none; width:22px; height:22px; border-radius:50%; border:3px solid #cbd5e1; border-top-color:var(--blue); animation:rot 0.9s linear infinite; }
   @keyframes rot { to { transform:rotate(360deg); } }
   .check .tag { display:inline-block; margin-left:7px; font-size:10px; font-weight:700; color:#6d28d9; background:#ede9fe; padding:1px 6px; border-radius:6px; vertical-align:middle; }
-  .check .tag.mock { color:#b45309; background:#fef3c7; }
-  .planned-head { margin-top:16px; font-size:12px; font-weight:700; color:#64748b; display:flex; align-items:center; gap:8px; }
-  .planned-head::before, .planned-head::after { content:""; flex:1; height:1px; background:#e2e8f0; }
   .apbox { margin-top:14px; border:1px solid #e2e8f0; border-radius:11px; overflow:hidden; }
   .aphead { background:#0f172a; color:#e2e8f0; font-size:12px; font-weight:700; padding:7px 11px; }
   .apgrid { display:grid; grid-template-columns:repeat(4,1fr); gap:1px; background:#e2e8f0; }
@@ -595,47 +592,10 @@
       }
       btn.disabled=!res.ok;
       btn.textContent=res.ok?'Checks passed — continue':'⚠ Review the plan';
-      mockEvaluate(box, side, alt);   // Keep terrain evaluation explicitly mocked.
     }catch(e){
       box.replaceChildren(); const err=document.createElement('div'); err.className='err';
       err.textContent='Checks failed: '+e.message; box.appendChild(err);
     }
-  }
-
-  // Terrain AGL still requires a large elevation dataset and remains mocked.
-  // Fence, airport, and DID checks above are live. This animation previews the
-  // intended experience and never affects flight clearance.
-  function buildMockChecks(side, alt){
-    return [
-      { label:'Terrain variation is acceptable', ok:true,
-        detail:'Terrain is assumed to be gentle enough to maintain altitude above ground' },
-    ];
-  }
-  function mockEvaluate(box, side, alt){
-    const head=document.createElement('div');
-    head.className='planned-head'; head.textContent='Additional safety estimates (DEMO MOCK — not live data)';
-    box.appendChild(head);
-    const checks=buildMockChecks(side, alt);
-    const rows=checks.map(c=>{
-      const div=document.createElement('div');
-      div.className='check evaluating';
-      const icon=document.createElement('span'); icon.className='i'; icon.textContent='◍';
-      const txt=document.createElement('span'); txt.className='txt';
-      const title=document.createElement('b'); title.textContent=c.label;
-      const tag=document.createElement('span'); tag.className='tag mock'; tag.textContent='MOCK'; title.appendChild(tag);
-      const detail=document.createElement('small'); detail.textContent='Evaluating...';
-      txt.append(title,detail); div.append(icon,txt);
-      box.appendChild(div);
-      return div;
-    });
-    // Complete mock evaluations one at a time.
-    checks.forEach((c,i)=>{
-      setTimeout(()=>{
-        rows[i].className='check '+(c.ok?'':'warn');
-        rows[i].querySelector('.i').textContent = c.ok?'✓':'!';
-        rows[i].querySelector('.txt small').textContent = c.detail;
-      }, 500 + i*450);
-    });
   }
 
   // ---- 4) Start ----

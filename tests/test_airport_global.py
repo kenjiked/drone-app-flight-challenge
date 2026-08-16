@@ -24,7 +24,9 @@ class AirportGlobalTests(unittest.TestCase):
              mock.patch.object(flight_service.geo_safety, "daylight_status",
                                return_value=daylight), \
              mock.patch.object(flight_service.geo_safety, "weather_now",
-                               return_value=weather):
+                               return_value=weather), \
+             mock.patch.object(flight_service.geo_safety, "fetch_elevations",
+                               side_effect=lambda points: [10.0] * len(points)):
             result = manager.precheck(50, 20, lat=self.SYDNEY[0], lon=self.SYDNEY[1])
         return result, overpass
 

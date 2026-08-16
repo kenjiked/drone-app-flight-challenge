@@ -21,7 +21,9 @@ class PrecheckTests(unittest.TestCase, EnvMixin):
         with mock.patch.object(flight_service.geo_safety, "osm_hazards_near", side_effect=OSError("offline")), \
              mock.patch.object(flight_service.geo_safety, "weather_now", side_effect=OSError("offline")), \
              mock.patch.object(flight_service.geo_safety, "daylight_status",
-                               return_value={"ok": True, "why": None, "sunrise": "05:00", "sunset": "18:00"}):
+                               return_value={"ok": True, "why": None, "sunrise": "05:00", "sunset": "18:00"}), \
+             mock.patch.object(flight_service.geo_safety, "fetch_elevations",
+                               side_effect=lambda points: [10.0] * len(points)):
             return manager.precheck(50, 20, lat=35.0, lon=139.0)
 
     def test_external_failure_is_fail_closed_by_default(self):

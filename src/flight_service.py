@@ -288,6 +288,47 @@ class FlightManager(object):
             # On failure, use bundled rail samples and explicitly mark other data unverified.
             pts = zone_points or [[lat, lon]]
             search_r = max(300.0, corner_m + 200.0)
+
+            # Flight altitude is relative to takeoff, so compare it with the
+            # elevation change from home at sampled points along the route.
+            terrain_home = [float(home_lat), float(home_lon)] \
+                if home_lat is not None and home_lon is not None else [lat, lon]
+            terrain_points = geo_safety.terrain_sample_points(zone_route, terrain_home)
+            try:
+                elevations = geo_safety.fetch_elevations(terrain_points)
+                home_elevation = elevations[0]
+                agl_values = [alt_m - (elevation - home_elevation)
+                              for elevation in elevations]
+                min_agl = min(agl_values)
+                if min_agl < 0:
+                    checks["terrain"] = {
+                        "ok": False, "level": "block",
+                        "label": "The route intersects the terrain",
+                        "detail": "Minimum terrain clearance is %.1f m AGL; a negative value means ground collision"
+                                  % min_agl,
+                    }
+                elif min_agl < geo_safety.TERRAIN_AGL_WARN_M:
+                    checks["terrain"] = {
+                        "ok": False, "level": "warn",
+                        "label": "The route is too close to the terrain",
+                        "detail": "Minimum terrain clearance is %.1f m AGL (%.1f m recommended)"
+                                  % (min_agl, geo_safety.TERRAIN_AGL_WARN_M),
+                    }
+                else:
+                    checks["terrain"] = {
+                        "ok": True, "level": "warn",
+                        "label": "The route clears the terrain",
+                        "detail": "Minimum terrain clearance is %.1f m AGL (%.1f m recommended)"
+                                  % (min_agl, geo_safety.TERRAIN_AGL_WARN_M),
+                    }
+            except Exception:
+                checks["terrain"] = {
+                    "ok": False, "level": "block", "status": "UNKNOWN",
+                    "label": "Terrain clearance could not be checked",
+                    "detail": "Elevation data could not be verified. Do not assume the route is clear.",
+                }
+            order.append("terrain")
+
             try:
                 hz = geo_safety.osm_hazards_near(pts, lat, lon, search_r)
             except Exception:
@@ -479,9 +520,11 @@ class FlightManager(object):
         all_ok = all(c["ok"] for c in checks.values() if c.get("level") == "block")
         if degraded:
             all_ok = all(c["ok"] for k, c in checks.items()
-                         if c.get("level") == "block" and k not in unknown)
+                         if c.get("level") == "block" and
+                         (k not in unknown or k == "terrain"))
             for k in unknown:
-                checks[k]["level"] = "warn"
+                if k != "terrain":
+                    checks[k]["level"] = "warn"
         return {"ok": all_ok, "checks": checks, "order": order,
                 "est_time_s": round(est_time), "est_distance_m": round(horizontal),
                 "degraded": degraded, "degraded_reasons": unknown}

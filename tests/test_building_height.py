@@ -46,7 +46,9 @@ class BuildingPrecheckTests(unittest.TestCase):
         with mock.patch.object(flight_service.geo_safety, "osm_hazards_near",
                                return_value=hazards, side_effect=effect) as overpass, \
              mock.patch.object(flight_service.geo_safety, "daylight_status", return_value=daylight), \
-             mock.patch.object(flight_service.geo_safety, "weather_now", return_value=weather):
+             mock.patch.object(flight_service.geo_safety, "weather_now", return_value=weather), \
+             mock.patch.object(flight_service.geo_safety, "fetch_elevations",
+                               side_effect=lambda points: [10.0] * len(points)):
             result = manager.precheck(50, altitude, lat=35.0, lon=139.0)
         return result, overpass
 

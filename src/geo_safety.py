@@ -6,16 +6,22 @@ Collects the real checks used by precheck:
   - Fence compatibility (A): patrol corners fit within the vehicle geofence.
   - Airport/airspace proximity (B): OSM aerodromes and heliports near the route.
   - No-fly zones (D): intersection with bundled sample restricted polygons.
+  - Terrain clearance: live Open-Meteo elevation samples along the route.
 
 The bundled dataset is intentionally minimal but adequate for the demo. Building
-height is obtained from the shared OpenStreetMap query. Terrain AGL is excluded
-because it requires a substantial elevation dataset. See docs/safety-design.md.
+height is obtained from the shared OpenStreetMap query.
 """
 from __future__ import print_function
 
 import math
 import re
 import logging
+
+# Terrain clearance is based on height above the local ground, not sea level.
+TERRAIN_AGL_WARN_M = 10.0
+TERRAIN_MAX_POINTS = 60
+ELEVATION_ENDPOINT = "https://api.open-meteo.com/v1/elevation"
+ELEVATION_TIMEOUT_S = 15
 
 # Match safety/patrol_safety.parm; Lua intervenes early at FENCE_RADIUS * 0.9.
 FENCE_RADIUS_M = 150.0
@@ -198,6 +204,89 @@ def haversine_m(lat1, lon1, lat2, lon2):
     dl = math.radians(lon2 - lon1)
     a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
     return 2 * R * math.asin(min(1.0, math.sqrt(a)))
+
+
+def terrain_sample_points(route, home, max_points=TERRAIN_MAX_POINTS):
+    """Return home plus route vertices and evenly spaced points on every edge."""
+    route = [[float(p[0]), float(p[1])] for p in route]
+    home = [float(home[0]), float(home[1])]
+    if not route or max_points < 2:
+        return [home]
+
+    # Keep every vertex whenever possible. UI routes are far below this limit;
+    # for an oversized input, sample its full closed perimeter to honor the cap.
+    budget = max_points - 1
+    if len(route) > budget:
+        lengths = [haversine_m(route[i][0], route[i][1],
+                               route[(i + 1) % len(route)][0],
+                               route[(i + 1) % len(route)][1])
+                   for i in range(len(route))]
+        total = sum(lengths)
+        if total <= 0:
+            return [home] + [route[0]] * budget
+        points = []
+        for sample_index in range(budget):
+            distance = total * sample_index / float(budget)
+            edge = 0
+            while edge < len(lengths) - 1 and distance >= lengths[edge]:
+                distance -= lengths[edge]
+                edge += 1
+            a, b = route[edge], route[(edge + 1) % len(route)]
+            fraction = distance / lengths[edge] if lengths[edge] else 0.0
+            points.append([a[0] + (b[0] - a[0]) * fraction,
+                           a[1] + (b[1] - a[1]) * fraction])
+        return [home] + points
+
+    points = [list(p) for p in route]
+    extra = budget - len(route)
+    lengths = [haversine_m(route[i][0], route[i][1],
+                           route[(i + 1) % len(route)][0],
+                           route[(i + 1) % len(route)][1])
+               for i in range(len(route))]
+    total = sum(lengths)
+    allocations = [0] * len(route)
+    if total > 0 and extra:
+        exact = [extra * length / total for length in lengths]
+        allocations = [int(value) for value in exact]
+        remainder = extra - sum(allocations)
+        order = sorted(range(len(route)),
+                       key=lambda i: exact[i] - allocations[i], reverse=True)
+        for i in order[:remainder]:
+            allocations[i] += 1
+    sampled = [home]
+    for i, a in enumerate(route):
+        b = route[(i + 1) % len(route)]
+        sampled.append(a)
+        for j in range(allocations[i]):
+            fraction = (j + 1.0) / (allocations[i] + 1.0)
+            sampled.append([a[0] + (b[0] - a[0]) * fraction,
+                            a[1] + (b[1] - a[1]) * fraction])
+    return sampled
+
+
+def fetch_elevations(points):
+    """Fetch one validated Open-Meteo elevation value per point."""
+    import json as _json
+    import urllib.parse as _parse
+    import urllib.request as _req
+
+    if not points or len(points) > TERRAIN_MAX_POINTS:
+        raise ValueError("invalid terrain sample count")
+    latitudes = ",".join("%.7f" % float(p[0]) for p in points)
+    longitudes = ",".join("%.7f" % float(p[1]) for p in points)
+    url = "%s?latitude=%s&longitude=%s" % (
+        ELEVATION_ENDPOINT, _parse.quote(latitudes, safe=","),
+        _parse.quote(longitudes, safe=","))
+    request = _req.Request(url, headers={"User-Agent": "drone-app-flight-challenge/1.0"})
+    with _req.urlopen(request, timeout=ELEVATION_TIMEOUT_S) as response:
+        payload = _json.loads(response.read().decode("utf-8"))
+    elevations = payload.get("elevation") if isinstance(payload, dict) else None
+    if not isinstance(elevations, list) or len(elevations) != len(points):
+        raise ValueError("elevation response count does not match request")
+    if any(isinstance(value, bool) or not isinstance(value, (int, float)) or
+           not math.isfinite(float(value)) for value in elevations):
+        raise ValueError("elevation response contains an invalid value")
+    return [float(value) for value in elevations]
 
 
 def square_corners(lat, lon, side_m):
